@@ -32,6 +32,7 @@ import { BackupLock, sweepWorkDir, type SweepResult } from './lock';
 import { backupLayout, MAX_BACKUP_FILE_BYTES, MAX_DATABASE_BYTES, newBackupName } from './paths';
 import { ensurePrivateDir, verifyPrivateFile, type PrivateDirOptions } from './privateDir';
 import { SQLITE_SIDECARS } from './snapshot';
+import { StageTimers } from './stageTimers';
 import { parseWorkerMessage, type CreateFacts, type VerifyFacts, type WorkerJob, type WorkerStage } from './workerProtocol';
 
 export const BACKUP_KINDS = ['manual', 'scheduled', 'prerestore'] as const;
@@ -48,11 +49,26 @@ const APP_VERSION = /^[0-9A-Za-z.+_-]{1,64}$/;
 
 export interface WorkerEntry { file: string; execArgv: string[]; workerData?: Record<string, unknown> }
 
-/** The worker script: next to the bundle as backup-worker.cjs, or worker.ts through the tsx loader (development, tests). */
+/**
+ * This module's own file: import.meta.url (ES modules, tsx, and the desktop bundle, which shims it) or, in a plain
+ * CommonJS bundle where esbuild leaves import.meta empty (the legacy `npm run build` -> dist/server.cjs), __filename.
+ */
+function moduleFile(): string {
+  const url = (import.meta as { url?: unknown }).url;
+  if (typeof url === 'string' && url.length > 0) return fileURLToPath(url);
+  if (typeof __filename === 'string' && __filename.length > 0) return __filename;
+  throw new BackupError('WORKER_FAILED', 'start');
+}
+
+/**
+ * The worker script: always a fixed file name next to this module (never taken from configuration or input):
+ * backup-worker.cjs next to a bundle (dist-electron/ for the desktop app, dist/ for the legacy build), or worker.ts
+ * through the tsx loader (development, tests).
+ */
 export function defaultWorkerEntry(): WorkerEntry {
-  const here = fileURLToPath(import.meta.url);
+  const here = moduleFile();
   if (here.endsWith('.cjs')) return { file: path.join(path.dirname(here), 'backup-worker.cjs'), execArgv: [] };
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+  const tsx = pathToFileURL(createRequire(here).resolve('tsx')).href;
   return { file: path.join(path.dirname(here), 'worker.ts'), execArgv: ['--import', tsx] };
 }
 
@@ -78,10 +94,14 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
   if (o.signal?.aborted) return Promise.reject(new BackupError('CANCELLED', 'start'));
   return new Promise<T>((resolve, reject) => {
     let outcome: Outcome<T> | null = null;
-    let overall: NodeJS.Timeout | undefined;
-    let idle: NodeJS.Timeout | undefined;
     let worker: Worker;
-    const stopTimers = () => { clearTimeout(overall); clearTimeout(idle); o.signal?.removeEventListener('abort', onAbort); };
+    // M1: overall timeout always active; idle timeout paused while the worker is in a blocking stage (stageTimers.ts)
+    const timers = new StageTimers({
+      overallMs: o.timeoutMs,
+      idleMs: o.idleTimeoutMs,
+      onTimeout: (kind) => fail('TIMEOUT', kind),
+    });
+    const stopTimers = () => { timers.stop(); o.signal?.removeEventListener('abort', onAbort); };
     const settle = (r: Outcome<T>) => {
       if (outcome) return;
       outcome = r;
@@ -89,7 +109,6 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
       void worker.terminate().catch(() => undefined); // resolves the promise through 'exit'
     };
     const fail = (code: 'TIMEOUT' | 'CANCELLED' | 'WORKER_FAILED', stage: string) => settle({ ok: false, error: new BackupError(code, stage) });
-    const armIdle = () => { clearTimeout(idle); idle = setTimeout(() => fail('TIMEOUT', 'idle'), o.idleTimeoutMs); };
     const onAbort = () => fail('CANCELLED', 'signal');
     try {
       worker = new Worker(o.entry.file, {
@@ -101,14 +120,13 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
       reject(new BackupError('WORKER_FAILED', 'start'));
       return;
     }
-    overall = setTimeout(() => fail('TIMEOUT', 'overall'), o.timeoutMs);
-    armIdle();
+    timers.start();
     o.signal?.addEventListener('abort', onAbort, { once: true });
     worker.on('message', (raw: unknown) => {
       if (outcome) return;
       let m;
       try { m = parseWorkerMessage(raw, job); } catch { fail('WORKER_FAILED', 'protocol'); return; }
-      armIdle();
+      timers.onMessage(m.type === 'progress' ? m.stage : undefined);
       if (m.type === 'progress') { try { o.onProgress?.({ stage: m.stage, bytesDone: m.bytesDone, bytesTotal: m.bytesTotal }); } catch { /* caller's callback */ } }
       else if (m.type === 'done') settle({ ok: true, value: m.result as T });
       else settle({ ok: false, error: new BackupError(m.code, m.stage) });

@@ -103,7 +103,8 @@ export class BackendSupervisor {
     const child = this.child;
     if (!child) return;
     await new Promise<void>((resolve) => {
-      const t = setTimeout(() => { child.kill(); resolve(); }, 8000);
+      // Phase 9A.4: 35 s, longer than the backend's own 30 s bounded shutdown (backup cancellation and cleanup)
+      const t = setTimeout(() => { child.kill(); resolve(); }, 35_000);
       child.once('exit', () => { clearTimeout(t); resolve(); });
       child.postMessage({ type: 'shutdown' });
     });

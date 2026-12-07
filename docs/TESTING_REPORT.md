@@ -4,6 +4,152 @@ This report contains only results that were actually executed. Anything not exec
 
 ---
 
+## Phase 9A.4: backup engine in the server, host-only restore, restore interruption protection (A + C)
+
+| | |
+|---|---|
+| Date | 2026-11-17 |
+| Platform | Linux (container) and **Windows (run by the owner)**: automated suite, builds and one manual restore test on disposable data. See "Results (Windows, run by the owner)" and "Manual restore test (Windows)" below. |
+
+Three Linux verification runs are recorded separately below: the A + C implementation, the audit fixes H1/M1/M2, and the F1 fix. All Linux counts are from commands actually run in the Linux container. The Windows results were run and reported by the owner on the Windows test computer; they were not executed in the container.
+
+### Results (Windows, run by the owner)
+Recorded 2026-12-06 from the owner's report. Includes the test-only timing fix in `tests/unit/backup-worker.test.ts` and `tests/helpers/backup-worker-faulty.ts`: the idle timeout of the timing tests is derived from the measured worker start-up time (`IDLE = max(300, ceil(3 x STARTUP) + 200)`) instead of a fixed value, because worker start-up on Windows exceeded the fixed window. The start-up figures (about 0.1-0.3 s on Linux, 0.5-1.0 s on Windows) come from the comment in `tests/unit/backup-worker.test.ts`; they were not measured again for this report. No production code was changed for this.
+
+The full suite (`npx vitest run`, `vitest.config.ts`: `tests/**/*.test.ts`) is the **unit and characterization tests together**. The per-file rows below marked "subset" are already included in the full-suite count and must not be added to it. Electron E2E runs separately (`vitest.e2e.config.ts`, `tests/e2e/**/*.e2e.ts`).
+
+| Command | Result |
+|---|---|
+| Full suite (`npx vitest run`, unit + characterization) | **826 passed, 17 skipped, 0 failed** (826 + 17 = 843, the same total as the Linux run's 834 + 9) |
+| `npx vitest run tests/unit/backup-worker.test.ts` (after the timing fix; subset) | **24 passed** |
+| `tests/unit/backup-bundle.test.ts` (subset) | **4 passed** (all 4 tests in the file, including `:130`, the built desktop worker) |
+| Characterization 18 and 19 (subset; 10 + 4 tests) | **13 passed, 1 skipped** |
+| `npm run lint` | clean |
+| `npm run build:desktop`, `npm run build` | both succeeded |
+| Electron E2E, `backup-worker.e2e.ts` only (separate from the full suite) | **5 passed**. The other 6 E2E files were not reported as run on Windows. |
+
+Windows skips (17): named in the owner's later report of the skipped tests; they match the skip conditions for `win32`:
+- **16 are certain from the code** (POSIX-only, always skipped on Windows): `backup-snapshot.test.ts:177`; `restore-marker.test.ts:107,127`; `backup-lock.test.ts:117,143`; `backup-paths.test.ts:129,136`; the 2 tests of `backup-private-dir.test.ts:122`; `restore-swap.test.ts:231`; `backup-engine.test.ts:76`; `backup-fs.test.ts:192,264`; `backup-runtime.test.ts:114,195`; `characterization/18-backup-runtime.test.ts:178`.
+- **Ran on Windows, from the per-file results:** `18-backup-runtime.test.ts:75` (paired LAN client denied). Files 18 and 19 hold 14 tests, 13 passed and 1 skipped, and `:178` always skips on Windows. Also `backup-bundle.test.ts:130` (4 of 4 passed).
+- **The 17th skip is `backup-engine.test.ts:367`** (large database, skipped because `BT_LARGE_TESTS` was not set). `characterization/01-auth-security.test.ts:187` is not among the 17.
+
+### Windows full-suite runs reported later (owner)
+Reported by the owner from the Windows test computer, in the order reported; the run dates were not recorded individually. The assessments come from read-only code inspection in the container; nothing was re-run there, and the Windows logs themselves were not reviewed in the container.
+
+| Run | Reported result | Assessment |
+|---|---|---|
+| 1 | 815 passed, 11 failed, 17 skipped; 8 failed files, 14 failure log entries | The log never reached the container; **not analysed**. |
+| 2 | 2 files, 27 passed, 3 skipped, 0 failed, 166 s | Not a full run: only `tests/unit/backup-runtime.test.ts` and `characterization/18-backup-runtime.test.ts` ran. Most likely a file filter on the command line (exactly these 2 of 60 files contain "runtime"); the configuration includes every file (`vitest.config.ts`: `tests/**/*.test.ts`). The command actually typed was not seen. |
+| 3 | Interrupted after about 2–3 hours | Hook timeouts: `03-inventory-purchases-customers.test.ts`, two consecutive tests (90 s); `restore-swap.test.ts`, "a file referenced by a valid PRESERVED marker is never deleted" (90 s; reported duration 401 s); `backup-lock.test.ts`, "this process holding the lock blocks a child" (60 s; reported duration 1,249 s). Another `restore-swap.test.ts` test reported `PERMISSIONS_UNVERIFIED`. **Cause not established.** Hypotheses: the computer paused or was starved (the reported durations far exceed the timeouts, and the waits involved are asynchronous); slow PowerShell access-list checks contributing (15 s limit each, `server/backup/privateDir.ts:22`; several per hook in these two files). Whether the computer slept was not checked. |
+| 4 | 57 files passed, 1 failed; 825 passed, 17 skipped, 1 failed; 1,278 s | `tests/unit/migrations.test.ts:261` expects the repository's `data/` folder to hold only the committed corrupt sample; it also held `jwt.secret`, `khushi_pharmacy.sqlite`, `-shm`, `-wal`. These are the files a development server writes when started from the project folder without `PHARMACY_DATA_DIR` (`server.ts:44`, `:46`, `:420`); the import under test cannot create them. A leftover of a local development run, not a product defect. Who started that server, and how the files were removed before run 5, is not recorded. |
+| 5 | **58 files passed; 826 passed, 17 skipped, 0 failed; 1,158 s** | Latest result. 58 files = this tree's 60 minus the 2 M1a test files, so the Windows tree evidently did not contain M1a (inferred from the count). |
+
+### Manual restore test (Windows, disposable data)
+Run by the owner on the Windows test computer; recorded 2026-12-06. The production database and the installed application were not used.
+
+| Step | Verified result |
+|---|---|
+| Setup | A disposable test server bound to `127.0.0.1:3000`, production mode, with its database isolated in a new temporary folder (demo seed data) |
+| Backup | An encrypted backup export (format 1.0) completed successfully |
+| Markers | Two marker suppliers were added **after** the export |
+| Restore | `POST /api/backup/import` with the exported backup and its password completed successfully. (By design the server switches to the restored database without a restart; that the server stayed running was not separately recorded.) |
+| Health | After the restore, the health endpoint returned HTTP 200 with database status OK |
+| Data | The original suppliers were present; the two post-export marker suppliers were absent |
+| Safety copy | A pre-restore safety copy was created. (Its folder was not part of the recorded observation; by design it is written to the data folder's `backups` folder.) |
+| Audit | Exactly one `BACKUP_RESTORE` audit event was observed, with a loopback IP address; its description recorded invoice-numbering continuity. The code's template for that part of the description is "invoice numbering continues after the numbers already issued (…)" (`server/backup/restoreSwap.ts`); this is the template, not a verbatim copy of the observed text. |
+| Cleanup | The disposable server was stopped and the temporary folder was deleted |
+| ProgramData | A before/after comparison of the file **paths, lengths and timestamps** under the application's ProgramData folder showed no differences. This is a metadata comparison, **not** a byte-for-byte content comparison |
+
+Incident during the test (not concealed): a second server-start attempt failed with `EADDRINUSE` because the original disposable server was still listening on port 3000. The second process did not become a running server. The ProgramData metadata comparison taken afterwards showed no differences.
+
+Not covered by this manual test: every restore failure and recovery branch (wrong password, damaged or foreign file, disk space, lock held, A7 rollback, process killed during the restore, startup recovery). These remain covered by automated tests only.
+
+### Results (Linux) — A + C implementation (before the audit fixes)
+| Command | Result |
+|---|---|
+| `npm run lint` (`tsc --noEmit`) | clean |
+| `npx vitest run` (full suite) | **57 files, 809 passed, 9 skipped, 0 failed**, 354 s |
+| `xvfb-run -a npx vitest run -c vitest.e2e.config.ts` (Electron E2E) | **6 files, 56 passed, 0 failed**, 92 s (includes `backup-worker.e2e.ts`: the worker inside Electron's `utilityProcess`) |
+| `npm run build:desktop` | succeeded; `dist-electron/server.cjs`, `dist-electron/backup-worker.cjs` |
+| `npm run build` | succeeded; `dist/server.cjs`, `dist/backup-worker.cjs` (expected esbuild warning: `import.meta` is empty in CJS; the engine falls back to `__filename`). Note: `build:desktop` empties `dist/`, so run `npm run build` after it. |
+| `dist/server.cjs` smoke test (temporary data folder, T1 trigger `ok`) | `[BACKUP-SELFTEST] result ok … verified=true cleanupPending=0`; startup recovery runs first in the startup sequence; with nothing to recover it logged nothing (the log contains no recovery line) |
+| `git diff --check` | clean (new files checked separately for trailing whitespace) |
+
+### Results (Linux) — audit fixes H1, M1, M2
+| Command | Result |
+|---|---|
+| `npm run lint` | clean |
+| `npx vitest run tests/unit/restore-failure-paths.test.ts` (new) | **21 passed** |
+| `npx vitest run` (full suite) | **58 files, 830 passed, 9 skipped, 0 failed**, 361 s (809 + 21) |
+| `npm run build:desktop`, `npm run build` | succeeded (same expected `import.meta` warning) |
+| `dist/server.cjs` smoke test (T1 `ok`) | `[BACKUP-SELFTEST] result ok … verified=true` |
+| Electron E2E, first run | **54 passed, 2 failed** (`standalone.e2e.ts`): the staff-discount approval dialog did not appear within 15 s, and the following "restart" test then counted 7 instead of 8 sales because that sale had not been completed. The cause was **not proven**; neither test touches restore code. |
+| Electron E2E, reruns | `standalone.e2e.ts` alone: 18/18 twice; complete suite: **6 files, 56 passed, 0 failed**, 81 s |
+| `git diff --check` | clean |
+
+### Results (Linux) — F1 (rollback-finalized needs the database-internal A7 row)
+| Command | Result |
+|---|---|
+| `npm run lint` | clean |
+| `npx vitest run tests/unit/restore-failure-paths.test.ts` | **25 passed** (21 + 4 new) |
+| 12 related suites (all `restore-*` unit tests, `backup-runtime`, characterization 04, 14, 18, 19) | **211 passed, 1 skipped** (the private-LAN test) |
+| `npx vitest run` (full suite) | **58 files, 834 passed, 9 skipped, 0 failed**, 350 s (830 + 4) |
+| `npm run build:desktop`, `npm run build` | succeeded (same expected `import.meta` warning) |
+| `git diff --check` | clean |
+| Electron E2E, `dist/server.cjs` smoke test | **not rerun for F1** (the change only affects startup-recovery logic) |
+
+Skipped (9): 7 Windows-only (4 private-folder access lists, junction, case-insensitive path, new-file access list), 1 gated large-database test (`BT_LARGE_TESTS=1`), 1 restore-denial test for a paired LAN client that needs a private-LAN address (this container only has 192.0.2.2). On Windows the POSIX-only tests skip instead (symlink cases in `backup-runtime`, `restore-marker`, `restore-swap`, characterization 18).
+
+### Results (Linux) — full suite after the Windows timing fix, with the M1a work present (2026-12-06)
+Run in the Linux container during the Phase 9B M1a work. The tree held the Phase 9A.4 files exactly as audited (all 31 entries byte-identical to the 2026-12-06 baseline, including the timing fix in `tests/unit/backup-worker.test.ts` and `tests/helpers/backup-worker-faulty.ts`) **plus** the uncommitted M1a files, so this is **not** a Phase 9A.4-only run.
+
+| Command | Result |
+|---|---|
+| `npm run lint` | clean (M1a files included) |
+| `npx vitest run` (full suite) | **60 files: 59 passed, 1 failed; 981 tests: 971 passed, 9 skipped, 1 failed**, 468 s |
+
+- The only failure: `tests/characterization/00-startup.test.ts:23` (exact table list). The extra table is `backup_history`, created by M1a's migration 0012; the cause is M1a, not Phase 9A.4.
+- Totals: 843 earlier tests + 138 M1a tests = 981. 971 passed = 138 M1a + 833 of the 834 earlier tests; the one earlier test that did not pass is `00-startup.test.ts`. Per-file results of the Phase 9A.4 files were not listed separately; this rests on the totals and the single named failure.
+- Not rerun: Electron E2E and the `dist/server.cjs` smoke test.
+- A Linux run of the Phase 9A.4 tree without M1a has not been done since the timing fix.
+
+### New test files
+| File | Tests | What |
+|---|---|---|
+| `backup-stage-timers.test.ts` | 12 | M1: the idle timeout pauses only during `snapshot`/`inspect`; the overall timeout never pauses |
+| `backup-runtime.test.ts` | 20 | startup sweep, one backup at a time, restore under the shared lock (fail closed, also against another process), shutdown order and deadlines |
+| `characterization/18-backup-runtime.test.ts` | 10 (1 skipped) | restore only for ADMIN/SUPER_ADMIN over loopback; 403 `RESTORE_HOST_ONLY` from a network address (also with forwarded headers); 409 while the lock is held or unverifiable; generic errors; startup sweep; T1 inert/active; shutdown during a backup |
+| `e2e/backup-worker.e2e.ts` | 5 | worker in Electron's `utilityProcess`: ok, cancel, missing worker, worker crash, normal start runs nothing |
+| `restore-stamp.test.ts` | 9 | stamp value and reserved range; signed/unsigned round trip (0, 1, ±limits, both sides of the range); `application_id` inside a transaction (rollback restores, commit persists) in DELETE and WAL mode; header bytes big-endian; integrity check and **all migrations keep the original value**; WAL rule: stale header, logical read from a private copy with SHM missing, originals unchanged, temp copies removed |
+| `restore-marker.test.ts` | 9 | strict names (lower-case uuid v4); write/read back; sequences count invalid and `.tmp` names; checksum, key, id/sequence, phase and preserved-name validation; no-replace publication; crash between link and unlink; temp without final; symlink / hard-link refusal; ascending deletion; the `.work` sweep never touches restore files |
+| `restore-audit-pending.test.ts` | 7 | exact 48-character prefix (no false positives from user text, upper case, leading characters); pending format validation (≤ 4 KiB, strict UTF-8, event/source pair …); 0 rows → one insert; retry → no second row; >1 rows → kept + `RESTORE_AUDIT_DUPLICATE`; write failure → kept, no throw; invalid without marker → kept + warning while a valid record is processed; invalid with same-id marker → stop |
+| `restore-swap.test.ts` | 31 | successful restore with original `application_id` 0 / 1234 / −1 (safety copy = closed live file by SHA-256, exactly one audit row, no leftovers); refusals before any write (reserved id, disk space 507, pending recovery, non-pharmacy file); disk full at six steps before the replacement (original unchanged and back in service); A7 after an open failure and after a failed commit transaction; rollback impossible → fatal with evidence kept; C3/C3a (only same-restore orphans deleted, valid preserved files and unrelated files kept, ambiguous candidates stop, source change detected, disk full); `finishRollback` stopped at nine points and resumed. Since H1/M1 the state "process ended right after `REPLACED`" for these resume tests is produced by a real child-process `SIGKILL` (an in-process throw at that point is now rolled back by the restore itself); the assertions are unchanged |
+| `restore-recovery.test.ts` | 23 | the startup state table: no files (unstamped, stamped, stamp only in WAL, missing database with/without artifacts); two restore ids; invalid markers and malformed names; invalid pending with/without same-id marker; lock unavailable; link/unlink crash resolved; PREPARED; SAFETY_READY with/without safety copy; REPLACED with stamped/missing/damaged database (verified rollback, current file preserved, audit after init); other restore's stamp; foreign database; complete commit evidence; three kinds of contradictory evidence; FINALIZED without proof |
+| `restore-crash.test.ts` | 43 | **real process kills** (SIGKILL) at 19 restore steps (incl. between link and unlink, inside an open write transaction, inside the commit transaction), 10 A7 rollback steps, 12 startup-recovery steps followed by another start, and between the audit insert and the pending-record deletion; each followed by recovery and checks of integrity, live data, `application_id`, markers, pending records, audit rows (exactly one), leftovers, and an idempotent second start; plus: a preserved restored database copied back by hand stops startup |
+| `restore-failure-paths.test.ts` | 25 | audit fixes. **H1:** the rename succeeds, then the folder sync or the post-rename step callback throws → verified rollback in process (`RESTORE_ROLLED_BACK`; previous data active, no stamp, no `BACKUP_RESTORE` row, exactly one rollback row, the restored file preserved with its stamp, the pre-replacement handler not used); rollback impossible → fatal, adapter closed, evidence kept, next start stops with `RESTORE_SAFETY_COPY_INVALID`. **M1:** `REPLACED` marker publication fails with `EEXIST`, with a raw `ENOSPC` once (both rolled back, no stray temporary marker) and persistently (fatal, adapter closed, startup recovery rolls back); the fatal rule for a closed adapter. **M2:** a real A7 rollback whose marker deletion fails (completely and part-way), then the database is used → the next start finalizes through the A7 row, keeps the data and is idempotent. **F1 and evidence rules** (real `recoverAtStartup` on constructed states): a valid pending record alone → stop, markers/pending record/database unchanged; with exactly one A7 row → finalized; a `RESTORE_ROLLED_BACK_AT_STARTUP` row, an A7 row of another restore, another restore's pending record, another event type, a stamped database, duplicate rollback rows, a `BACKUP_RESTORE` row, a damaged marker, an invalid pending record → stop; an unchanged database → normal cleanup |
+| `characterization/19-restore-recovery.test.ts` | 4 | real server: 400 `RESTORE_UNSUPPORTED_FILE`; A7 over HTTP (400 `RESTORE_OPEN_FAILED`, previous data back, failed file preserved with stamp, one audit row, the next restore works); startup stops on a stamped database (fixed code, file untouched); a restore killed after the replacement is undone at the next start before requests are served |
+
+Crash testing uses only a test child (`tests/helpers/restore-crash-child.ts`) that imports the internal modules and passes stop points through their `deps` parameter; no environment variable or production hook was added, and `PHARMACY_TEST_CRASH_MIGRATION` was not used. A process kill keeps the operating system's page cache, so it does not reproduce a power cut.
+
+### Defects found and fixed
+- **During A + C:** a kill between `link()` and `unlink()` while publishing the safety copy left two names for one file; recovery refused it as "not a plain file" and stopped startup unnecessarily. Recovery now removes only the temporary name when both names are the same file (and an unpublished temporary copy), and still stops for anything else (`restore-crash.test.ts`, step `link:2`).
+- **H1 (independent audit):** a failure after the successful rename (folder sync, step callback) entered the "nothing was replaced" handler, which reopened the restored, stamped database as live, deleted the markers and answered "data unchanged". Fixed with an explicit replacement boundary and a post-replacement path that always rolls back from the verified safety copy or exits.
+- **M1 (independent audit):** a `RestoreFailure` while publishing the `REPLACED` marker left the server running with a closed adapter. Fixed by the same post-replacement path and by making a closed active adapter always fatal.
+- **M2 (independent audit):** a completed A7 rollback whose marker cleanup failed made the next start stop with a false `RESTORE_DB_CONTRADICTION` once the database had been used. Fixed with the `rollback-finalized` recognition.
+- **F1 (post-fix audit):** the first M2 rule also accepted a valid pending record alone, which cannot tie the current database to the rolled-back one (a database replaced by hand would have been accepted). Now exactly one database-internal `RESTORE_ROLLED_BACK_AFTER_OPEN_FAILURE` row of the exact restore is required; otherwise startup stops (the double failure "audit insert and marker cleanup both failed" needs manual recovery when the database has been used since the rollback; if the database is still identical to the old live file, the normal `ROLLED_BACK` cleanup completes).
+
+### Not verified (pending, Windows / hardware)
+- All Windows/NTFS behaviour: rename over an existing database, sharing violations (another program holding the database), antivirus/indexer interference with hard-link publication, `ERROR_DISK_FULL` → `ENOSPC`, read-only inspection creating `-shm` in a temp copy, durability of new names after power loss (no folder flush on Windows), abrupt termination during the replacement, Electron's "backend failed" display after a recovery stop.
+- Physical power loss (only on disposable test data / a VM hard reset).
+- 507 `RESTORE_DISK_SPACE` through the real server (covered at module level; the server has no way to inject free space, by design).
+- Restore denial for a paired LAN client on a real two-PC private network. **Not performed: no second PC is available.**
+- ~~The Windows-only tests listed above and the full suite on Windows.~~ Done by the owner (826 passed, 17 skipped, 0 failed; see "Results (Windows, run by the owner)"). Still open on Windows: the POSIX-only tests (they skip there) and the gated large-database test.
+- Restore failure, rollback and crash-recovery branches on Windows are covered only by the automated suite; only the successful restore was tested by hand.
+- Electron's shutdown/restart behaviour and "backend failed" display after a fatal backend exit (Linux E2E does not cover this path).
+- Known `rollback-finalized` limits (not defects of a test run): the database-internal row is evidence within the existing trust boundary, not a cryptographic binding; the marker `source` / pending-event consistency is not enforced.
+
+---
+
 ## Phase 9A.3: encrypted backup engine (library only)
 
 | | |
