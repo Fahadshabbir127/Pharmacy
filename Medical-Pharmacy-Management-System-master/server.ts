@@ -412,8 +412,11 @@ async function startServer() {
   await initDatabase();
   // Phase 9A.4: the encrypted-backup runtime. The startup sweep removes leftovers of an interrupted backup from the
   // private backups/.work folder; it never stops startup and logs error codes only (no paths, no secrets).
-  const backupRuntime = new BackupRuntime({ dataDir: DATA_DIR, dbFile: DB_FILE, appVersion: APP_VERSION, log: (line) => console.log(line) });
+  // Phase 9B M1b: engine backups are recorded in backup_history (always the current database: a restore replaces it),
+  // and the history is reconciled with backups/encrypted/ under the same backup lock; neither ever stops startup.
+  const backupRuntime = new BackupRuntime({ dataDir: DATA_DIR, dbFile: DB_FILE, appVersion: APP_VERSION, log: (line) => console.log(line), history: { getDb: () => db } });
   await backupRuntime.startupSweep();
+  await backupRuntime.reconcileHistory();
   // audit rows of finished rollbacks (idempotent; failures keep the pending record and never stop startup)
   await processStartupPendingAudits(db, recoveryOptions);
 

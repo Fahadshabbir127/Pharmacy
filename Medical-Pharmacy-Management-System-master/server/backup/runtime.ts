@@ -12,18 +12,26 @@
  *     (another backup/restore, or the private folder cannot be verified) fn is not run at all.
  *   - shutdown(deadlineMs): stops accepting work, cancels a running backup and waits (bounded) until it and any
  *     running restore have finished, including cleanup and lock release.
+ *   - Phase 9B M1b, when `history` is given: every engine attempt gets an attempt id and start time; its outcome
+ *     (VERIFIED, or FAILED/CANCELLED once the lock was taken) is recorded from the engine's hooks while the backup
+ *     lock is still held, and reconcileHistory() runs the history reconciliation under the same lock (decision D1).
+ *     A history write that fails never fails a published backup (decision D2; historyRecorder.ts).
  *
  * gracefulShutdown(): the server's shutdown order, with injectable steps and timers for deterministic tests.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { ResourceLimits } from 'node:worker_threads';
 import { BackupError, isBackupError, type BackupErrorCode } from './errors';
 import { cleanupStaleArtifacts, createBackup, type BackupKind, type BackupProgress, type CreateBackupResult, type WorkerEntry } from './engine';
 import type { RetryOptions, StatfsFn } from './fsSafe';
 import type { ScryptParams } from './kdf';
+import { reconcile, type ReconcileResult } from './history';
+import { historyErrorCode, recordFailed, recordPublished, type HistoryOutcome } from './historyRecorder';
 import { BackupLock, type SweepResult } from './lock';
 import { backupLayout, type BackupLayout } from './paths';
 import { ensurePrivateDir, type PrivateDirOptions } from './privateDir';
+import type { DbAdapter } from '../db/adapter';
 
 export interface BackupRuntimeOptions {
   dataDir: string;
@@ -31,6 +39,8 @@ export interface BackupRuntimeOptions {
   appVersion: string;
   /** receives fixed-text log lines (error codes and counts only) */
   log?: (line: string) => void;
+  /** Phase 9B M1b: the live database that holds `backup_history` (read on every use: a restore replaces it) */
+  history?: { getDb: () => DbAdapter };
   // injection for tests only
   privateDir?: PrivateDirOptions;
   retry?: RetryOptions;
@@ -48,7 +58,19 @@ export interface RunBackupOptions {
   timeoutMs?: number;
   idleTimeoutMs?: number;
   onProgress?: (p: BackupProgress) => void;
+  /** Phase 9B M1b: the user who started the backup (stored in the history; null for automatic backups) */
+  actorUserId?: number | null;
 }
+
+/** Phase 9B M1b: the engine's result plus this attempt's id, start time and what happened to its history row. */
+export interface RunBackupResult extends CreateBackupResult {
+  attemptId: string;
+  startedAt: string;
+  /** 'disabled' when this runtime has no history; 'not-recorded' when the write failed (the backup is still valid) */
+  history: HistoryOutcome | 'disabled';
+}
+
+export type HistoryReconcileOutcome = ReconcileResult | { skipped: 'disabled' | 'no-folder' | 'shutting-down' } | { error: string };
 
 export type ShutdownOutcome = 'idle' | 'completed' | 'deadline';
 
@@ -83,24 +105,61 @@ export class BackupRuntime {
   }
 
   /** Create one encrypted backup. BACKUP_IN_PROGRESS if one is running here; CANCELLED while shutting down. */
-  async runBackup(r: RunBackupOptions): Promise<CreateBackupResult> {
+  async runBackup(r: RunBackupOptions): Promise<RunBackupResult> {
     if (this.closing) throw new BackupError('CANCELLED', 'shutdown');
     if (this.backup) throw new BackupError('BACKUP_IN_PROGRESS', 'runtime');
     const controller = new AbortController();
     const onOuterAbort = () => controller.abort();
     if (r.signal?.aborted) controller.abort(); else r.signal?.addEventListener('abort', onOuterAbort, { once: true });
+    // M1b: the attempt's identity is fixed before the engine starts and recorded from the engine's hooks, which run
+    // while the backup lock is still held (no reconciliation can see the published file before its row exists)
+    const ctx = { attemptId: crypto.randomUUID(), startedAt: new Date().toISOString(), actorUserId: r.actorUserId ?? null };
+    const h = this.o.history;
+    let history: HistoryOutcome | 'disabled' = 'disabled';
     const done = createBackup({
       dataDir: this.o.dataDir, dbFile: this.o.dbFile, appVersion: this.o.appVersion,
       secret: r.secret, kind: r.kind, kdf: r.kdf, chunkSize: r.chunkSize, signal: controller.signal,
       timeoutMs: r.timeoutMs, idleTimeoutMs: r.idleTimeoutMs, onProgress: r.onProgress,
+      // getDb is passed as a function so the recorder calls it inside its own error handling (M-1)
+      onPublished: h ? (res) => { history = recordPublished(h.getDb, res, this.o.appVersion, ctx, this.log); } : undefined,
+      onFailed: h ? (e) => { recordFailed(h.getDb, r.kind, e, ctx, this.log); } : undefined,
       privateDir: this.o.privateDir, retry: this.o.retry, statfs: this.o.statfs, workerEntry: this.o.workerEntry, workerResourceLimits: this.o.workerResourceLimits,
     });
     this.backup = { controller, done };
     try {
-      return await done; // settles only after the worker has exited, cleanup has run and the lock is released
+      const res = await done; // settles only after the worker has exited, cleanup has run and the lock is released
+      return { ...res, attemptId: ctx.attemptId, startedAt: ctx.startedAt, history };
     } finally {
       r.signal?.removeEventListener('abort', onOuterAbort);
       this.backup = null;
+    }
+  }
+
+  /**
+   * Phase 9B M1b: bring the backup history in line with backups/encrypted/ (history.reconcile) while holding the
+   * shared backup lock, so it never runs while a backup is being published or recorded, nor during a restore.
+   * Never throws; errors are logged as codes only. Nothing to do without history or without the encrypted folder.
+   * Must not be called from inside exclusive() (the lock is not re-entrant: it would fail with BACKUP_IN_PROGRESS).
+   */
+  async reconcileHistory(): Promise<HistoryReconcileOutcome> {
+    const h = this.o.history;
+    if (!h) return { skipped: 'disabled' };
+    if (this.closing) return { skipped: 'shutting-down' };
+    if (!(await fs.lstat(this.layout.encryptedDir).catch(() => null))) return { skipped: 'no-folder' };
+    let lock: BackupLock | null = null;
+    try {
+      await ensurePrivateDir(this.layout.workDir, this.o.privateDir ?? {});
+      lock = await BackupLock.acquire(this.layout, { ...(this.o.privateDir ?? {}), retry: this.o.retry });
+      const r = reconcile(h.getDb(), this.layout.encryptedDir);
+      if (r.discovered || r.markedMissing) this.log(`[BACKUP-HISTORY] reconciled: ${r.discovered} backup file(s) added as unverified, ${r.markedMissing} entry(ies) marked missing`);
+      if (r.folderUnavailable) this.log('[BACKUP-HISTORY] reconciliation skipped (the backup folder could not be read)');
+      return r;
+    } catch (e) {
+      const code = isBackupError(e) ? e.code : historyErrorCode(e);
+      this.log(`[BACKUP-HISTORY] reconciliation skipped (${code})`);
+      return { error: code };
+    } finally {
+      lock?.release();
     }
   }
 

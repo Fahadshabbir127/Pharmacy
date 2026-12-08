@@ -159,6 +159,18 @@ export interface CreateBackupOptions {
   timeoutMs?: number;
   idleTimeoutMs?: number;
   onProgress?: (p: BackupProgress) => void;
+  /**
+   * Phase 9B M1b: called once the verified file is published, while the backup lock is STILL held (so nobody else
+   * holding the lock, e.g. a history reconciliation, can see the new file before this call has returned). It must
+   * not take the backup lock itself. An error it throws is ignored: the published backup stays a success.
+   */
+  onPublished?: (r: CreateBackupResult) => void;
+  /**
+   * Phase 9B M1b: called once when an attempt fails after the lock was taken, after the worker has stopped and the
+   * cleanup has run, while the lock is still held. Failures before the lock (invalid options, lock busy, private
+   * folder checks) do not call it. An error it throws is ignored; the original error is rethrown.
+   */
+  onFailed?: (e: unknown) => void;
   // injection for tests only
   workerEntry?: WorkerEntry;
   workerResourceLimits?: ResourceLimits;
@@ -234,6 +246,7 @@ export async function createBackup(o: CreateBackupOptions): Promise<CreateBackup
   let snapshotRemoved = false;
   let published = false;
   let cleanupPending = 0;
+  let failure: { error: unknown } | null = null;
   try {
     await sweepWorkDir(lock, { ...pd, retry: o.retry });
     await checkBackupSpace(layout, o.statfs);
@@ -271,15 +284,21 @@ export async function createBackup(o: CreateBackupOptions): Promise<CreateBackup
     published = true;
     cleanupPending += r.cleanupPending;
     progress({ stage: 'publish', bytesDone: facts.fileBytes, bytesTotal: facts.fileBytes });
-    return {
+    const result: CreateBackupResult = {
       name: path.basename(r.finalPath), path: r.finalPath, backupId, createdAt, kind: o.kind,
       fileBytes: facts.fileBytes, plaintextBytes: facts.plaintextBytes, plaintextSha256: facts.plaintextSha256, dataRecords: facts.dataRecords,
       schemaVersion: facts.snapshot.schemaVersion, rowCounts: facts.snapshot.rowCounts, kdf, durationMs: Date.now() - started, cleanupPending,
     };
+    try { o.onPublished?.(result); } catch { /* the caller's hook; the published backup stays a success */ }
+    return result;
+  } catch (e) {
+    failure = { error: e };
+    throw e;
   } finally {
     if (part && partOpen) await part.handle.close().catch(() => undefined);
     if (snap && !snapshotRemoved) await removeSnapshot(snap.path, o.retry).catch(() => undefined); // leftovers: next sweep
     if (part && !published) await removeWithRetry(part.path, o.retry).catch(() => undefined);
+    if (failure) { try { o.onFailed?.(failure.error); } catch { /* the caller's hook */ } }
     lock.release();
   }
 }

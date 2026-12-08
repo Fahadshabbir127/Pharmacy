@@ -55,6 +55,7 @@ export async function runBackupSelfTest(runtime: BackupRuntime, raw: string, log
     });
     const v = await verifyBackupFile(r.path, spec.secret);
     log(`[BACKUP-SELFTEST] result ok name=${r.name} verified=${v.manifest.plaintextSha256 === r.plaintextSha256} cleanupPending=${r.cleanupPending}`);
+    log(`[BACKUP-SELFTEST] history ${r.history}`); // Phase 9B M1b: inserted / not-recorded / disabled
   } catch (e) {
     log(`[BACKUP-SELFTEST] result failed code=${isBackupError(e) ? e.code : 'UNEXPECTED'} stage=${isBackupError(e) ? e.stage : 'unknown'}`);
   }

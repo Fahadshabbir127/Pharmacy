@@ -1,6 +1,7 @@
-# Phase 9B — Milestone M1a: Backup History
+# Phase 9B — Milestone M1: Backup History (M1a + M1b)
 
-Status: implemented (M1a only). Not integrated into `server.ts` yet (see "Deferred", D5).
+Status: M1a committed (`12974b7`). M1b (engine/runtime/`server.ts` integration, section "M1b") implemented in the working
+tree, **not committed**. Tests: Linux only; Windows pending.
 
 ## Scope
 
@@ -30,7 +31,7 @@ No other file is changed. `history.ts` imports only `node:crypto`, `node:fs`, `n
 - **D3 — kinds.** The application accepts `manual`, `scheduled`, `onclose`, `prerestore` (`HISTORY_KINDS`). The
   database checks the shape only (`[a-z][a-z0-9]{0,15}`), so a future kind (e.g. `premigration`) needs no table rebuild.
 - **D4 — this new document** (ARCHITECTURE / TESTING_REPORT are not edited in M1a).
-- **D5 — `server.ts` integration is deferred** until Phase 9A.4 is committed.
+- **D5 — `server.ts` integration is deferred** until Phase 9A.4 is committed. (Done in M1b, after `3bd13f5`.)
 
 ## Schema (`backup_history`)
 
@@ -126,11 +127,84 @@ authentication tag and hash), and record the result with `recordCheck`.
 - **Downgrade**: an older application refuses a database at schema version 12 (the existing newer-version refusal).
 - The migration is forward-only and frozen once released; it adds one table and changes no existing row.
 
+## M1b — integration into the engine, runtime and server
+
+Owner decisions: **D1 (option a)** recording and reconciliation run under the same backup lock; **D2** a history write
+that fails never fails a published backup.
+
+| Path | Change |
+|---|---|
+| `server/backup/engine.ts` | two optional hooks: `onPublished(result)` after publish and `onFailed(error)` after a failure's cleanup, both called while the backup lock is still held; an error they throw is ignored |
+| `server/backup/historyRecorder.ts` | new: `recordPublished` / `recordFailed` (never throw; log a fixed line with stage and code only), `historyErrorCode` |
+| `server/backup/runtime.ts` | option `history: { getDb }`; `runBackup` fixes the attempt id (v4), start time and actor before the engine starts, records from the hooks, returns `attemptId`, `startedAt`, `history`; new `reconcileHistory()` under the lock |
+| `server/backup/selftest.ts` | one extra log line `[BACKUP-SELFTEST] history <outcome>` (test-only hook) |
+| `server.ts` | runtime gets `history: { getDb: () => db }` (always the current database; a restore replaces it); `reconcileHistory()` at startup after the sweep |
+| `tests/unit/backup-history-integration.test.ts`, `tests/characterization/20-backup-history.test.ts` | new tests |
+
+### D1: why the attempt id cannot be lost
+
+`recordVerified` keeps the deterministic id of an UNVERIFIED row if reconciliation saw the file first. M1b makes that
+impossible for engine backups: the engine publishes and calls `onPublished` (which writes the VERIFIED row with the
+engine attempt's id, start time, actor and cleanup count) **before** it releases the lock, and `reconcileHistory()` only
+runs while holding the same lock. `BackupLock` is exclusive across processes (SQLite `BEGIN EXCLUSIVE`) and fails fast
+within a process, so a reconciliation during a backup or a restore is skipped (`BACKUP_IN_PROGRESS`, logged as a code)
+and never waits. No nested lock: the hooks never take the lock, and `reconcileHistory()` must not be called inside
+`exclusive()` (it would be refused, not deadlock). No filename matching was added.
+
+### D2: failures of the history write
+
+`recordPublished` catches every error (e.g. `INVALID_FACTS` when the clock moved backwards so the file name is older than
+the header time, `HISTORY_CONFLICT`, `SQLITE_*`, a closed database, or an error while getting the database) and logs
+`[BACKUP-HISTORY] … (stage=record-verified code=<CODE>)`: no message text, path, file name or backup id. `runBackup` still
+resolves with the backup (`history: 'not-recorded'`); a backup failure still rejects with its own error. The next
+reconciliation (at the next start) adds the file as UNVERIFIED with its deterministic id; it does not count as
+`lastVerified` until a full check (M3).
+
+**Review finding M-1 (resolved):** the runtime used to call `getDb()` before entering the recorder's error handling, so an
+error there was swallowed by the engine's hook guard without a log line, and the result said `history: 'disabled'`. The
+runtime now passes `getDb` itself to `recordPublished` / `recordFailed`, which call it inside their own `try`: such an
+error is logged like any other (`stage=record-verified` or `stage=record-failure`, with a safe code, e.g. `UNEXPECTED` or
+`SQLITE_IOERR`) and the result says `history: 'not-recorded'`. Two tests cover both paths.
+
+### Which attempts are recorded
+
+- Published: VERIFIED/ENGINE. Failed or cancelled **after the lock was taken**: FAILED/CANCELLED with code and stage,
+  written after cleanup, still under the lock (so never into a database that a restore is replacing).
+- Refusals before the lock (invalid options, another backup or restore holds the lock, private-folder checks) are not
+  attempts and are not recorded.
+- Kinds: the engine creates `manual`, `scheduled`, `prerestore`; the recorder accepts all four history kinds. `onclose`
+  is refused by the engine before the lock until M5. Today the only caller in the server is the test-only self-test
+  (`manual`); there is no backup route or scheduler yet.
+- Plain `.sqlite` copies are never recorded (reconciliation ignores them). The host-status `lastBackup` field still
+  reports the newest plain `.sqlite` copy, unchanged.
+- The startup reconciliation does nothing (and creates no folder) when `backups/encrypted` does not exist.
+
+### Known limitations (deferred, not completed work)
+
+These were found in the M1b review and are accepted as open; none of them is fixed in M1b.
+
+- **L-1 — negative duration after a backwards clock correction.** The engine measures `durationMs` with the wall clock.
+  If the clock is set back during a backup (e.g. a small time-sync correction), the duration can be negative; the
+  history refuses it (`INVALID_FACTS`) and the row is not recorded. The backup itself still succeeds
+  (`history: 'not-recorded'`), and a later reconciliation adds the file as UNVERIFIED. There is no dedicated test for
+  this case.
+- **L-2 — reconciliation is not tested against a lock held by another process.** The test named "another process
+  holding the lock" in `backup-history-integration.test.ts` takes the lock in the same process, so it exercises the
+  in-process fast path. Cross-process exclusivity of `BackupLock` is covered by the Phase 9A.4 tests, but there is no
+  cross-process test specific to reconciliation.
+- **L-3 — reporting and timing.** The host-status `lastBackup` field still reports the newest plain `.sqlite` copy (not
+  `lastVerified`); reconciliation after a restore happens only at the next start; the `onclose` kind waits for M5
+  (see "Deferred").
+- **L-4 — no server-level test for a backup cancelled during shutdown.** The CANCELLED row is written by the engine's
+  failure hook before the lock is released and before shutdown closes the database (covered at unit level by the
+  cancelled-attempt test), but no server-level test verifies that a backup cancelled during shutdown receives a
+  CANCELLED history row.
+
 ## Deferred
 
-- **M1b** — `server.ts` integration: call `recordVerified` / `recordFailure` around the engine, run `reconcile` at
-  start, report `lastBackup` from `lastVerified`, and report the newest plain safety copy separately
-  (`lastPlainSafetyCopy`). Waits for Phase 9A.4 to be committed (D5).
+- **M1b leftovers** — report `lastBackup` from `lastVerified` and the newest plain safety copy separately
+  (`lastPlainSafetyCopy`) in the host status: not done, the API is unchanged. Reconciliation after a restore runs at the
+  next start, not right after the restore.
 - **M3** — attempt journal (writes `recordInterrupted` after a crash) and a full password/integrity re-check that
   upgrades UNVERIFIED rows and records check results.
 - **M4** — after a restore, re-record the pre-restore backup's row in the restored database.
@@ -146,4 +220,12 @@ authentication tag and hash), and record the result with `recordCheck`.
   reconciliation edge cases (missing/linked/unreadable folder, `ENOENT` vs `EACCES`, ignored entries, no revival,
   the restore case), `lastVerified`, `list` privacy, and import isolation.
 
-All tests use temporary databases and folders. Results are Linux only; Windows has not been run for M1a.
+- `tests/unit/backup-history-integration.test.ts` (M1b) — 26 tests: recording through runtime and engine, the kinds,
+  D1 (hook runs under the lock; reconciliation refused during a backup, a restore, or another holder), attempt-id
+  consistency, D2 (clock moved back, closed database, `getDb` throwing for a published and for a failed attempt (M-1),
+  throwing hook, conflict; recovery by reconciliation), failed and
+  cancelled attempts, plain `.sqlite` separation, restore regression (history follows the current database).
+- `tests/characterization/20-backup-history.test.ts` (M1b) — 2 tests: fresh start, and a server self-test backup recorded
+  VERIFIED and kept over restarts, with MISSING/UNVERIFIED reconciled at start.
+
+All tests use temporary databases and folders. Results are Linux only; Windows has not been run for M1a or M1b.
