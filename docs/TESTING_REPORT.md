@@ -4,6 +4,32 @@ This report contains only results that were actually executed. Anything not exec
 
 ---
 
+## Phase 9B: Group A, DATA-001/002, M-1, legacy import fix, M-3A
+
+| | |
+|---|---|
+| Dates | 2026-12-13 to 2026-12-21 |
+| Platform | Linux (container): every row below unless marked "owner". Linux results do not prove Windows behaviour. |
+| Base | HEAD `5d80774` plus uncommitted working-tree changes (Group A, 409 delta, migration 0013, DATA-001/002 v2, corrections v2, M-1 delta, legacy import fix, M-3A) |
+
+| Stage | Command | Result |
+|---|---|---|
+| Corrections v2 (before M-1) | `npm run lint`; full suite | lint clean; **68 files, 1169 passed, 10 skipped, 0 failed** |
+| M-1 (password saves in order) | `npm run lint`; focused (8 files); full suite; `xvfb-run -a npm run test:e2e` | lint clean (after one fix in the new module); focused **204 passed, 1 skipped**; full **69 files, 1182 passed, 10 skipped, 0 failed**; E2E **6 files, 56 of 56 passed** |
+| Legacy `.kmhbackup` error consistency | `npm run lint`; `npx vitest run tests/characterization/18-backup-runtime.test.ts` | lint clean; **9 passed, 1 skipped** (the skipped test needs a private LAN address) |
+| M-3A groundwork | `npm run lint`; focused (10 files); full suite | lint clean (after one type fix in a new test helper); focused **238 passed, 1 skipped**; full **71 files, 1199 passed, 10 skipped, 0 failed** |
+| Owner, Windows | full suite, reported by the owner | **67 files, 1082 passed, 18 skipped, 0 failed**, on a tree before the DATA fixes, M-1 and M-3A |
+
+Cross-copy checks: the Linux and Windows `server.ts` give the same normalised Git hash
+(`bb1ed8f93c6c1a3f285944477b07e09b46794a9a`) after the legacy import fix.
+
+### Not executed
+- E2E after the legacy import fix and after M-3A (no UI change in either).
+- The Windows suite on the current tree (M-1 delta and M-3A).
+- Two-PC LAN, hardware and power-loss tests (D-7, D-10).
+
+---
+
 ## Phase 9A.4: backup engine in the server, host-only restore, restore interruption protection (A + C)
 
 | | |
