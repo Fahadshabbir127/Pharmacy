@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { app, utilityProcess, UtilityProcess } from 'electron';
 import { paths, log } from './store';
+import { loadBackupPassword, storeBackupPassword } from './backupPassword';
 import type { LocalCert } from './certs';
 
 export interface BackendInfo { port: number; fingerprint: string; localToken: string }
@@ -41,6 +42,9 @@ export class BackendSupervisor {
     this.stopping = false;
     const port = this.opts.mode === 'host' ? this.opts.hostPort : await freePort();
     const localToken = crypto.randomBytes(32).toString('hex');
+    // Module 9 Group A: the backup password (decrypted here) travels only in the in-memory startup message below,
+    // never in the environment or a plain file
+    const backupPassword = await loadBackupPassword();
     fs.mkdirSync(paths.logs(), { recursive: true });
     const out = fs.createWriteStream(path.join(paths.logs(), 'backend.log'), { flags: 'a' });
 
@@ -70,7 +74,16 @@ export class BackendSupervisor {
       });
       child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`The pharmacy backend stopped during startup (exit code ${code}). See logs/backend.log - a damaged database or failed upgrade stops startup on purpose.`)); });
     });
-    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken });
+    // Module 9 Group A: the backend asks this process to store a new backup password (encrypted with safeStorage)
+    child.on('message', (m: any) => {
+      if (m?.type !== 'backup-password:store' || typeof m.id !== 'string') return;
+      void storeBackupPassword(m.secret).then((r) => {
+        if (this.child !== child) return;
+        const reply = 'code' in r ? { type: 'backup-password:stored', id: m.id, ok: false, code: r.code } : { type: 'backup-password:stored', id: m.id, ok: true };
+        try { child.postMessage(reply); } catch { /* backend gone */ }
+      });
+    });
+    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken, backupPassword });
 
     const actualPort = await listening;
     this.info = { port: actualPort, fingerprint: this.opts.cert.fingerprint, localToken };

@@ -73,6 +73,8 @@ export const paths = {
   certs: () => path.join(dataRoot(), 'certs'),
   logs: () => path.join(dataRoot(), 'logs'),
   config: () => path.join(dataRoot(), 'config.json'),
+  /** Module 9 Group A: the backup password, encrypted with safeStorage (DPAPI on Windows); never stored in plain text */
+  backupPassword: () => path.join(dataRoot(), 'backup-password.enc'),
 };
 
 export function loadConfig(): DesktopConfig {

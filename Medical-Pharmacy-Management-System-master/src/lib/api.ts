@@ -34,6 +34,39 @@ export interface SaleQuote {
   discount: { max_percent_used: number; staff_limit_percent: number; admin_limit_percent: number; authorization_required: boolean; reason_required: boolean };
 }
 
+/** Module 9 Group A: encrypted backup status (GET /api/backup/status). The password itself is never returned. */
+export interface BackupPasswordStatus { state: 'NOT_SET' | 'SET' | 'UNREADABLE'; persistent: boolean; storageAvailable: boolean }
+export interface BackupJobStatus {
+  state: 'IDLE' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+  startedAt: string | null; finishedAt: string | null;
+  stage: string | null; bytesDone: number; bytesTotal: number;
+  fileName: string | null; fileBytes: number | null; historyRecorded: boolean | null;
+  code: string | null; message: string | null;
+}
+export interface BackupHistoryRow {
+  attemptId: string; kind: string; status: 'VERIFIED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED' | 'UNVERIFIED'; origin: string;
+  startedAt: string | null; finishedAt: string; fileName: string | null; fileBytes: number | null;
+  errorCode: string | null; errorStage: string | null; deletedAt: string | null; deletedReason: string | null;
+}
+export interface EncryptedBackupStatus {
+  password: BackupPasswordStatus;
+  job: BackupJobStatus;
+  busy: boolean;
+  lastVerified: { finishedAt: string; kind: string } | null;
+  stale: boolean;
+  staleAfterHours: number;
+  historyAvailable: boolean;
+  history: BackupHistoryRow[];
+  restoreMaxFileBytes: number;
+}
+
+function utf8ToBase64(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
 /** Error from the API, with enough detail to tell "failed" from "outcome unknown". */
 export class ApiError extends Error {
   /** the full JSON error body (e.g. product_id / requested / available for 409 INSUFFICIENT_STOCK) */
@@ -524,6 +557,28 @@ export const api = {
     request<{ message: string }>('/backup/import', {
       method: 'POST',
       body: JSON.stringify({ backupPayload, password }),
+    }),
+
+  // Module 9 Group A: encrypted backups (.btbackup); host computer + ADMIN only (enforced by the server)
+  getBackupStatus: () => request<EncryptedBackupStatus>('/backup/status'),
+  setBackupPassword: (body: { newPassword: string; confirmPassword: string; currentPassword?: string; acknowledged: boolean }) =>
+    request<{ message: string; password: BackupPasswordStatus }>('/backup/password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  runManualBackup: () =>
+    request<{ started: boolean; job: BackupJobStatus }>('/backup/run', { method: 'POST', body: '{}' }),
+  restoreListedBackup: (fileName: string, password: string) =>
+    request<{ message: string }>('/backup/restore', {
+      method: 'POST',
+      body: JSON.stringify({ fileName, password }),
+    }),
+  restoreUploadedBackup: (file: ArrayBuffer, password: string) =>
+    request<{ message: string }>('/backup/restore-upload', {
+      method: 'POST',
+      // the password goes in a header (base64 of UTF-8), never in the URL; the body is the raw file
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Backup-Password': utf8ToBase64(password) },
+      body: file,
     }),
 
   // Customer Portal (Restricted view)

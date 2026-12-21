@@ -37,6 +37,11 @@ import { performRestore, restorePaths, restoreFailureIsFatal } from './server/ba
 import { recoverAtStartup, processStartupPendingAudits } from './server/backup/restoreRecovery';
 import { isRestoreFailure, type RestoreFailure } from './server/backup/restoreMarker';
 import { appIdFromHeader, isReservedAppId } from './server/backup/restoreStamp';
+import { BackupPasswordManager, BackupPasswordError, BACKUP_PASSWORD_STATUS, memoryBackupPasswordVault, parentPortBackupPasswordVault } from './server/backup/backupPassword';
+import { openBtbackupForRestore, RestoreOpenError, RESTORE_OPEN_STATUS, RESTORE_MAX_FILE_BYTES } from './server/backup/btbackupRestore';
+import { list as listBackupHistory, lastVerified as lastVerifiedBackup, reconcile as reconcileBackupHistory } from './server/backup/history';
+import { BACKUP_NAME, resolveInside } from './server/backup/paths';
+import type { BackupProgress } from './server/backup/engine';
 
 const PORT = Number(process.env.PHARMACY_PORT) || 3000;
 // C8: per-installation secret (set in startServer). The original public fallback secret is gone.
@@ -387,7 +392,8 @@ function requireRoles(roles: (string)[]) {
  * Configuration sent by the Electron main process when running as a utilityProcess
  * (TLS key never touches the environment or a plain file), or read from files for tests.
  */
-let startupMessage: { tls?: { cert: string; key: string }; localToken?: string } | null = null;
+// backupPassword (Module 9 Group A): the backup password state from the main process (see server/backup/backupPassword.ts)
+let startupMessage: { tls?: { cert: string; key: string }; localToken?: string; backupPassword?: unknown } | null = null;
 async function receiveStartupMessage(): Promise<void> {
   const port = (process as any).parentPort;
   if (!port) return;
@@ -417,6 +423,11 @@ async function startServer() {
   const backupRuntime = new BackupRuntime({ dataDir: DATA_DIR, dbFile: DB_FILE, appVersion: APP_VERSION, log: (line) => console.log(line), history: { getDb: () => db } });
   await backupRuntime.startupSweep();
   await backupRuntime.reconcileHistory();
+  // Module 9 Group A: the backup password. Desktop app: kept encrypted by the main process (safeStorage / DPAPI) and
+  // received in the startup message; without the desktop app: memory only (development, tests). Never logged.
+  const parentPort = (process as any).parentPort;
+  const backupPassword = new BackupPasswordManager(parentPort ? parentPortBackupPasswordVault(parentPort, startupMessage?.backupPassword) : memoryBackupPasswordVault());
+  if (startupMessage) startupMessage.backupPassword = undefined; // the plaintext is kept only inside the manager
   // audit rows of finished rollbacks (idempotent; failures keep the pending record and never stop startup)
   await processStartupPendingAudits(db, recoveryOptions);
 
@@ -515,7 +526,10 @@ async function startServer() {
   app.get('/api/local/host-status', requireLocal, (req, res) => {
     let sizeBytes = 0;
     try { sizeBytes = fs.statSync(DB_FILE).size + (fs.existsSync(`${DB_FILE}-wal`) ? fs.statSync(`${DB_FILE}-wal`).size : 0); } catch {}
+    // plain .sqlite safety copies (pre-migration / pre-restore): not backups, reported separately (Module 9 Group A)
     const backups = fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.sqlite')).map((f) => fs.statSync(path.join(BACKUP_DIR, f)).mtime.toISOString()).sort() : [];
+    let lastVerifiedAt: string | null = null;
+    try { lastVerifiedAt = lastVerifiedBackup(db, backupRuntime.layout.encryptedDir)?.finishedAt ?? null; } catch { /* history unavailable: reported as none */ }
     const clients = db.all<any>("SELECT id, client_id, name, created_at, last_seen_at, last_ip, revoked_at FROM paired_clients ORDER BY id DESC");
     const onlineSince = Date.now() - 60_000;
     res.json({
@@ -524,7 +538,9 @@ async function startServer() {
       pairing: MODE === 'host' ? pairing.current() : null,
       clients, connectedClients: clients.filter((c) => !c.revoked_at && c.last_seen_at && Date.parse(c.last_seen_at) > onlineSince).length,
       db: { ok: true, file: DB_FILE, sizeBytes, schemaVersion: currentVersion(db), integrity: 'checked at startup' },
-      lastBackup: backups.length ? backups[backups.length - 1] : null,
+      // Module 9 Group A (M1 L-3): the newest VERIFIED encrypted backup whose file still exists
+      lastBackup: lastVerifiedAt,
+      lastPlainSafetyCopy: backups.length ? backups[backups.length - 1] : null,
       needsSetup: needsSetup(),
       inventory: inventoryStartupReport,
       payments: paymentStartupReport,
@@ -3390,6 +3406,216 @@ async function startServer() {
   }));
 
   // Encrypted Backup Download
+  /**
+   * Phase 9A.4 restore swap, shared by the legacy import and the .btbackup restore (Module 9 Group A).
+   * The whole swap runs under the shared backup lock, so a backup and a restore never run at the same time against
+   * this database. Fail closed: if the lock cannot be taken or verified, nothing is changed (409). Inside,
+   * performRestore (A+C) writes the incoming database to its own temporary file and validates it, keeps a verified
+   * safety copy, replaces the live file in one step, records every step in durable markers (startup recovery finishes
+   * or undoes an interrupted restore), and rolls back from the verified safety copy when the restored database cannot
+   * be opened. While the database is closed, other requests fail with a definite 500 before writing anything.
+   */
+  const restoreDatabaseFrom = async (buffer: Buffer, req: AuthRequest, res: express.Response): Promise<void> => {
+    let swapStarted = false;
+    try {
+      await backupRuntime.exclusive(async () => {
+        swapStarted = true;
+        await performRestore({
+          paths: restorePaths(DATA_DIR, DB_FILE),
+          getDb: () => db,
+          setDb: (d) => { db = d; },
+          openDb: async (f) => (await openDatabase(f, { backupDir: BACKUP_DIR })).db,
+          log: (line) => console.log(line),
+        }, {
+          buffer,
+          actorUserId: req.user?.id ?? null,
+          actorName: req.user?.fullName ?? null,
+          ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || ''),
+          userAgent: String(req.headers['user-agent'] || ''),
+        });
+
+        // Phase 8a: the whole database changed; every store's screens must refresh, and every open stream is
+        // re-checked against the restored accounts and stores
+        for (const t of db.all<{ id: number }>('SELECT id FROM tenants')) liveEvents.emit(t.id, 'backups');
+        if (!db.get('SELECT 1 AS x FROM tenants WHERE id = 1')) liveEvents.emit(1, 'backups'); // pre-store databases: store 1
+        liveEvents.revalidate();
+        // Module 9 Group A: the restored database holds its own (older) backup history; bring it in line with the
+        // backup folder now, while this restore still holds the backup lock (reconcile requires it). Doing it here
+        // instead of in a separate lock acquisition afterwards means no follow-up lock can make the next backup or
+        // restore fail as "busy". A failure only leaves the history as it was (reconciled again at the next start).
+        try {
+          const r = reconcileBackupHistory(db, backupRuntime.layout.encryptedDir);
+          if (r.discovered || r.markedMissing) console.log(`[BACKUP-HISTORY] reconciled after restore: ${r.discovered} backup file(s) added as unverified, ${r.markedMissing} entry(ies) marked missing`);
+        } catch (e) {
+          console.error(`[BACKUP-HISTORY] reconciliation after restore skipped (${(e as any)?.code ?? (e as any)?.name ?? 'Error'})`);
+        }
+
+        res.json({ message: 'Database restored successfully! All data and settings have been restored.' });
+      });
+    } catch (lockOrSwapErr) {
+      if (!swapStarted) {
+        const busy = isBackupError(lockOrSwapErr, 'BACKUP_IN_PROGRESS');
+        console.error(`[RESTORE] not started: the backup lock was not available (${isBackupError(lockOrSwapErr) ? lockOrSwapErr.code : 'UNEXPECTED'})`);
+        res.status(409).json(busy
+          ? { error: 'A backup or another restore is running. Try again when it has finished. Your data is unchanged.', code: 'BACKUP_IN_PROGRESS' }
+          : { error: 'The restore was not started because the backup folder could not be locked safely. Your data is unchanged.', code: 'RESTORE_LOCK_UNAVAILABLE' });
+        return;
+      }
+      respondRestoreFailure(res, lockOrSwapErr);
+      return;
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Module 9 Group A: encrypted backups (.btbackup) - password, manual backup, status/history, restore.
+  // Every route: signed-in ADMIN (or SUPER_ADMIN) on the host computer itself (direct loopback connection, never a
+  // paired LAN client), enforced here on the server. No route ever returns or logs the backup password.
+  // ---------------------------------------------------------------------------------------------------------------
+  const requireHostBackup = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!fromLoopback(req) || (req as any).pairedClientId !== undefined) {
+      return res.status(403).json({ error: 'Backups can only be managed on the main (host) computer.', code: 'BACKUP_HOST_ONLY' });
+    }
+    next();
+  };
+  const requireBackupAdmin = requireRoles(['ADMIN']);
+  const BACKUP_STALE_HOURS = 26;
+  const HISTORY_ROWS_SHOWN = 30;
+
+  type BackupJob = {
+    state: 'IDLE' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+    startedAt: string | null; finishedAt: string | null;
+    stage: BackupProgress['stage'] | null; bytesDone: number; bytesTotal: number;
+    fileName: string | null; fileBytes: number | null; historyRecorded: boolean | null;
+    code: string | null; message: string | null;
+  };
+  const idleJob = (): BackupJob => ({ state: 'IDLE', startedAt: null, finishedAt: null, stage: null, bytesDone: 0, bytesTotal: 0, fileName: null, fileBytes: null, historyRecorded: null, code: null, message: null });
+  let backupJob: BackupJob = idleJob();
+
+  const backupStatus = () => {
+    let last: { finishedAt: string; kind: string } | null = null;
+    let history: ReturnType<typeof listBackupHistory> = [];
+    let historyAvailable = true;
+    try {
+      last = lastVerifiedBackup(db, backupRuntime.layout.encryptedDir);
+      history = listBackupHistory(db, { limit: HISTORY_ROWS_SHOWN });
+    } catch {
+      historyAvailable = false;
+    }
+    const ageHours = last ? (Date.now() - Date.parse(last.finishedAt)) / 3_600_000 : null;
+    return {
+      password: backupPassword.status(),
+      job: backupJob,
+      busy: backupJob.state === 'RUNNING' || backupRuntime.busy,
+      lastVerified: last,
+      stale: ageHours === null || !(ageHours <= BACKUP_STALE_HOURS),
+      staleAfterHours: BACKUP_STALE_HOURS,
+      historyAvailable,
+      history,
+      restoreMaxFileBytes: RESTORE_MAX_FILE_BYTES,
+    };
+  };
+
+  app.get('/api/backup/status', authenticateToken, requireBackupAdmin, requireHostBackup, (req: AuthRequest, res) => {
+    res.json(backupStatus());
+  });
+
+  app.post('/api/backup/password', authenticateToken, requireBackupAdmin, requireHostBackup, async (req: AuthRequest, res) => {
+    const body = req.body ?? {};
+    try {
+      const r = await backupPassword.set({ newPassword: body.newPassword, confirmPassword: body.confirmPassword, currentPassword: body.currentPassword, acknowledged: body.acknowledged });
+      logAudit(req.user?.id, req.user?.fullName, r.changed ? 'BACKUP_PASSWORD_CHANGED' : 'BACKUP_PASSWORD_SET',
+        r.changed ? 'The backup password was changed (backups made earlier still need the previous password)' : 'The backup password was set', 'BACKUP', undefined, req);
+      res.json({ message: r.changed ? 'Backup password changed. Backups made before this change still need the previous password.' : 'Backup password saved.', password: backupPassword.status() });
+    } catch (e) {
+      if (e instanceof BackupPasswordError) return res.status(BACKUP_PASSWORD_STATUS[e.code]).json({ error: e.message, code: e.code });
+      console.error('[BACKUP-PASSWORD] save failed (UNEXPECTED)');
+      res.status(500).json({ error: 'The backup password could not be saved.', code: 'STORAGE_FAILED' });
+    }
+  });
+
+  app.post('/api/backup/run', authenticateToken, requireBackupAdmin, requireHostBackup, (req: AuthRequest, res) => {
+    const secret = backupPassword.current();
+    if (!secret) return res.status(409).json({ error: 'Set the backup password first (Settings > Backup).', code: 'BACKUP_PASSWORD_REQUIRED' });
+    if (backupJob.state === 'RUNNING' || backupRuntime.busy) {
+      return res.status(409).json({ error: 'A backup or restore is already running. Try again when it has finished.', code: 'BACKUP_IN_PROGRESS' });
+    }
+    const started = new Date().toISOString();
+    backupJob = { ...idleJob(), state: 'RUNNING', startedAt: started, stage: 'prepare' };
+    const job = backupJob;
+    const actorId = req.user?.id ?? null;
+    const actorName = req.user?.fullName ?? null;
+    backupRuntime.runBackup({
+      secret, kind: 'manual', actorUserId: actorId,
+      onProgress: (p) => { if (backupJob === job) { job.stage = p.stage; job.bytesDone = p.bytesDone; job.bytesTotal = p.bytesTotal; } },
+    }).then((r) => {
+      if (backupJob !== job) return;
+      backupJob = { ...job, state: 'SUCCEEDED', finishedAt: new Date().toISOString(), stage: null, fileName: r.name, fileBytes: r.fileBytes, historyRecorded: r.history !== 'not-recorded' };
+      logAudit(actorId, actorName, 'BACKUP_CREATE', `Encrypted backup created and verified (${r.name})`, 'BACKUP', undefined, req);
+    }, (e) => {
+      const code = isBackupError(e) ? e.code : 'UNEXPECTED';
+      console.error(`[BACKUP] manual backup failed (${code}${isBackupError(e) ? ` stage=${e.stage}` : ''})`);
+      if (backupJob !== job) return;
+      // BackupError messages are fixed texts (no paths, no secrets)
+      backupJob = { ...job, state: 'FAILED', finishedAt: new Date().toISOString(), code, message: isBackupError(e) ? e.message : 'The backup failed unexpectedly. Your data is unchanged.' };
+    });
+    res.status(202).json({ started: true, job: backupJob });
+  });
+
+  const sendRestoreOpenError = (res: express.Response, e: unknown) => {
+    if (e instanceof RestoreOpenError) return res.status(RESTORE_OPEN_STATUS[e.code]).json({ error: e.message, code: e.code });
+    console.error(`[RESTORE] backup could not be opened (${(e as any)?.code ?? (e as any)?.name ?? 'Error'})`);
+    return res.status(400).json({ error: 'The backup could not be opened. Your data is unchanged.', code: 'RESTORE_FAILED' });
+  };
+  const refuseRestoreWhileBusy = (res: express.Response): boolean => {
+    if (backupJob.state !== 'RUNNING' && !backupRuntime.busy) return false;
+    res.status(409).json({ error: 'A backup or another restore is running. Try again when it has finished. Your data is unchanged.', code: 'BACKUP_IN_PROGRESS' });
+    return true;
+  };
+
+  // restore one of this computer's backups (listed in the history): { fileName, password }
+  app.post('/api/backup/restore', authenticateToken, requireBackupAdmin, requireHostBackup, requireHostRestore, async (req: AuthRequest, res) => {
+    if (refuseRestoreWhileBusy(res)) return;
+    const { fileName, password } = req.body ?? {};
+    let file: Buffer;
+    try {
+      const target = resolveInside(backupRuntime.layout.encryptedDir, fileName, BACKUP_NAME);
+      const st = await fs.promises.lstat(target);
+      if (!st.isFile() || st.isSymbolicLink()) return res.status(404).json({ error: 'That backup file was not found.', code: 'BACKUP_NOT_FOUND' });
+      if (st.size > RESTORE_MAX_FILE_BYTES) return sendRestoreOpenError(res, new RestoreOpenError('RESTORE_TOO_LARGE'));
+      file = await fs.promises.readFile(target);
+    } catch (e) {
+      if (isBackupError(e, 'PATH_REJECTED')) return res.status(400).json({ error: 'Invalid backup file name.', code: 'PATH_REJECTED' });
+      return res.status(404).json({ error: 'That backup file was not found.', code: 'BACKUP_NOT_FOUND' });
+    }
+    let opened: Awaited<ReturnType<typeof openBtbackupForRestore>>;
+    try { opened = await openBtbackupForRestore(file, password); } catch (e) { return sendRestoreOpenError(res, e); }
+    try {
+      await restoreDatabaseFrom(opened.database, req, res);
+    } catch (err: any) {
+      console.error(`[RESTORE] failed (${err?.code ?? err?.name ?? 'Error'})`);
+      if (!res.headersSent) res.status(500).json({ error: 'The restore failed.', code: 'RESTORE_FAILED' });
+    }
+  });
+
+  // restore a .btbackup file chosen by the user (e.g. from a USB drive). Body: the raw file
+  // (application/octet-stream); the password in the X-Backup-Password header (base64 of UTF-8), never in the URL.
+  app.post('/api/backup/restore-upload', authenticateToken, requireBackupAdmin, requireHostBackup, requireHostRestore,
+    express.raw({ type: 'application/octet-stream', limit: RESTORE_MAX_FILE_BYTES }),
+    async (req: AuthRequest, res) => {
+      if (refuseRestoreWhileBusy(res)) return;
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'Choose a backup file (.btbackup) to restore.', code: 'RESTORE_NOT_A_BACKUP' });
+      let password = '';
+      try { password = Buffer.from(String(req.get('x-backup-password') || ''), 'base64').toString('utf8'); } catch { password = ''; }
+      let opened: Awaited<ReturnType<typeof openBtbackupForRestore>>;
+      try { opened = await openBtbackupForRestore(req.body, password); } catch (e) { return sendRestoreOpenError(res, e); }
+      try {
+        await restoreDatabaseFrom(opened.database, req, res);
+      } catch (err: any) {
+        console.error(`[RESTORE] failed (${err?.code ?? err?.name ?? 'Error'})`);
+        if (!res.headersSent) res.status(500).json({ error: 'The restore failed.', code: 'RESTORE_FAILED' });
+      }
+    });
+
   app.post('/api/backup/export', authenticateToken, requireRoles(['ADMIN', 'SUPER_ADMIN']), tx((req: AuthRequest, res) => {
     const { password } = req.body;
     if (!password) {
@@ -3567,48 +3793,8 @@ async function startServer() {
         return res.status(400).json({ error: 'This backup file cannot be restored by this program (it is marked as an unfinished restore). Your data is unchanged.', code: 'RESTORE_UNSUPPORTED_FILE' });
       }
 
-      // Phase 9A.4: the whole swap runs under the shared backup lock, so a backup and a restore never run at the same
-      // time against this database. Fail closed: if the lock cannot be taken or verified, nothing is changed (409).
-      // Inside, performRestore (A+C) keeps a verified safety copy, replaces the live file in one step, records every
-      // step in durable markers (startup recovery finishes or undoes an interrupted restore), and rolls back from the
-      // verified safety copy when the restored database cannot be opened. While the database is closed, other requests
-      // fail with a definite 500 before writing anything (no request gate, by design).
-      let swapStarted = false;
-      try {
-        await backupRuntime.exclusive(async () => {
-          swapStarted = true;
-          await performRestore({
-            paths: restorePaths(DATA_DIR, DB_FILE),
-            getDb: () => db,
-            setDb: (d) => { db = d; },
-            openDb: async (f) => (await openDatabase(f, { backupDir: BACKUP_DIR })).db,
-            log: (line) => console.log(line),
-          }, {
-            buffer: decryptedBuffer!,
-            actorUserId: req.user?.id ?? null,
-            actorName: req.user?.fullName ?? null,
-            ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || ''),
-            userAgent: String(req.headers['user-agent'] || ''),
-          });
-
-          // Phase 8a: the whole database changed; every store's screens must refresh, and every open stream is
-          // re-checked against the restored accounts and stores
-          for (const t of db.all<{ id: number }>('SELECT id FROM tenants')) liveEvents.emit(t.id, 'backups');
-          if (!db.get('SELECT 1 AS x FROM tenants WHERE id = 1')) liveEvents.emit(1, 'backups'); // pre-store databases: store 1
-          liveEvents.revalidate();
-
-          res.json({ message: 'Database restored successfully! All data and settings have been restored.' });
-        });
-      } catch (lockOrSwapErr) {
-        if (!swapStarted) {
-          const busy = isBackupError(lockOrSwapErr, 'BACKUP_IN_PROGRESS');
-          console.error(`[RESTORE] not started: the backup lock was not available (${isBackupError(lockOrSwapErr) ? lockOrSwapErr.code : 'UNEXPECTED'})`);
-          return res.status(409).json(busy
-            ? { error: 'A backup or another restore is running. Try again when it has finished. Your data is unchanged.', code: 'BACKUP_IN_PROGRESS' }
-            : { error: 'The restore was not started because the backup folder could not be locked safely. Your data is unchanged.', code: 'RESTORE_LOCK_UNAVAILABLE' });
-        }
-        return respondRestoreFailure(res, lockOrSwapErr);
-      }
+      // the lock, safety copy, swap and rollback are shared with the .btbackup restore (restoreDatabaseFrom, unchanged)
+      await restoreDatabaseFrom(decryptedBuffer, req, res);
     } catch (err: any) {
       // internal details (messages can contain paths) stay out of the response; the log gets the error type only
       console.error(`[RESTORE] failed (${err?.code ?? err?.name ?? 'Error'})`);
