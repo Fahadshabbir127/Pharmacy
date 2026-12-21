@@ -2,6 +2,8 @@
  * Phase 9B M1a: migration 0012 (backup_history) on copies of databases made by the ORIGINAL application, plus the
  * table's CHECK constraints and its two triggers (no DELETE; UPDATE only in the three permitted forms).
  * Temporary copies only; the fixture originals are never written.
+ * Since 0013 (M3) rebuilt the table with two relaxed CHECKs, these tests migrate only up to 12, so they keep describing
+ * exactly what 0012 created (0013 has its own test file).
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -18,7 +20,8 @@ import { backupHistory } from '../../server/db/migrations/0012_backup_history';
 const FIXTURE_DIR = path.join(PROJECT_ROOT, 'tests', '.fixtures', 'legacy');
 const ALL = ['fresh-first-boot', 'after-restart', 'busy-store', 'multi-tenant', 'orphans', 'pre-tenant-raw', 'pre-tenant-migrated-by-original', 'inventory-edge-cases', 'payments-edge-cases'];
 const sha = (f: string) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-const LATEST = MIGRATIONS[MIGRATIONS.length - 1].version;
+/** the migrations up to and including 0012 (0013 and later are tested in their own files) */
+const UP_TO_12 = MIGRATIONS.filter((m) => m.version <= 12);
 
 function copy(name: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-mig-'));
@@ -33,11 +36,12 @@ const triggerSql = (db: DbAdapter) => db.all("SELECT name, sql FROM sqlite_maste
 beforeAll(async () => { await ensureFixtures(FIXTURE_DIR); }, 600_000);
 
 describe('0012 is appended correctly', () => {
-  it('is the last migration, version 12, after 0011', () => {
-    expect(LATEST).toBe(12);
-    expect(MIGRATIONS[MIGRATIONS.length - 1]).toBe(backupHistory);
-    expect(MIGRATIONS[MIGRATIONS.length - 2].version).toBe(11);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  it('is version 12, directly after 0011 (0013 follows it)', () => {
+    const i = MIGRATIONS.indexOf(backupHistory);
+    expect(backupHistory.version).toBe(12);
+    expect(MIGRATIONS[i - 1].version).toBe(11);
+    expect(UP_TO_12.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(UP_TO_12[UP_TO_12.length - 1]).toBe(backupHistory);
   });
 });
 
@@ -52,7 +56,7 @@ describe('0012 on every legacy database (copies; originals untouched)', () => {
         await migrate(db, MIGRATIONS.filter((m) => m.version <= 11), { backupDir: path.join(dir, 'b0') });
         const before = db.rowCounts();
         const tables = db.tableNames();
-        const report = await migrate(db, MIGRATIONS, { backupDir: path.join(dir, 'b1') });
+        const report = await migrate(db, UP_TO_12, { backupDir: path.join(dir, 'b1') });
         expect(report.applied).toEqual([{ version: 12, name: 'backup_history' }]);
         expect(currentVersion(db)).toBe(12);
         expect(db.tableNames()).toEqual([...tables, 'backup_history'].sort());
@@ -69,7 +73,7 @@ describe('0012 on every legacy database (copies; originals untouched)', () => {
           { type: 'trigger', name: 'trg_backup_history_update_rules' },
         ]);
         // a second run applies nothing
-        const again = await migrate(db, MIGRATIONS, { backupDir: path.join(dir, 'b2') });
+        const again = await migrate(db, UP_TO_12, { backupDir: path.join(dir, 'b2') });
         expect(again.applied).toEqual([]);
       } finally {
         db.close();
@@ -96,7 +100,7 @@ describe('a failing 0012 leaves the database exactly as it was', () => {
       expect(triggerSql(db)).toEqual(triggers);
       expect(objects(db)).toEqual([]);
       expect(db.rowCounts()).toEqual(counts);
-      await migrate(db, MIGRATIONS, { backupDir: path.join(dir, 'b2') });
+      await migrate(db, UP_TO_12, { backupDir: path.join(dir, 'b2') });
       expect(currentVersion(db)).toBe(12);
     } finally {
       db.close();
@@ -120,7 +124,7 @@ describe('backup_history constraints and triggers', () => {
   const fresh = async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-chk-'));
     db = DbAdapter.open(path.join(dir, 'h.sqlite'));
-    await migrate(db, MIGRATIONS, { backupDir: path.join(dir, 'b') });
+    await migrate(db, UP_TO_12, { backupDir: path.join(dir, 'b') });
   };
   const done = () => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); };
 
