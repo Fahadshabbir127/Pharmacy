@@ -3886,7 +3886,7 @@ async function startServer() {
       // Validate header for SQLite DB ("SQLite format 3")
       const headerString = decryptedBuffer.slice(0, 16).toString('utf-8');
       if (!headerString.includes('SQLite format 3')) {
-        return res.status(400).json({ error: 'Decryption failed or invalid backup file. Incorrect decryption password or non-SQLite file.' });
+        return res.status(400).json({ error: 'Decryption failed. Incorrect backup password or corrupted backup file.', code: 'RESTORE_FAILED' });
       }
 
       // Phase 9A.4 (A+C): a database whose application_id lies in the reserved "restore pending" range is refused
