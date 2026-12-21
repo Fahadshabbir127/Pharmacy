@@ -273,20 +273,87 @@ export function recordFailure(db: DbAdapter, f: { attemptId: string; kind: strin
  * Record an attempt that started but never finished, from its attempt journal (the journal itself is M3; this only
  * fixes the row shape). Not to be derived from startup-sweep counts: those count files, not attempts.
  */
-export function recordInterrupted(db: DbAdapter, j: { attemptId: string; kind: string; startedAt: string; detectedAt?: string }): 'inserted' | 'unchanged' {
+export function recordInterrupted(db: DbAdapter, j: { attemptId: string; kind: string; startedAt: string; detectedAt?: string; actorUserId?: number | null }): 'inserted' | 'unchanged' {
   if (!j || typeof j !== 'object') fail('journal');
   const id = attemptId(j.attemptId);
   const kind = kindOf(j.kind);
   const startedAt = ts(j.startedAt, 'start time');
   const detectedAt = j.detectedAt === undefined ? nowIso() : ts(j.detectedAt, 'detection time');
+  const who = actor(j.actorUserId); // Phase 9B M-3A: the journal's actor is kept (optional; null as before)
   return db.transaction(() => {
     const existing = byAttempt(db, id);
     if (existing) {
       if (existing.status === 'INTERRUPTED' && existing.kind === kind && existing.started_at === startedAt) return 'unchanged';
       throw new HistoryError('HISTORY_CONFLICT');
     }
-    db.run(`INSERT INTO backup_history (attempt_id, kind, status, origin, started_at, finished_at) VALUES (?, ?, 'INTERRUPTED', 'ATTEMPT_JOURNAL', ?, ?)`,
-      [id, kind, startedAt, detectedAt]);
+    db.run(`INSERT INTO backup_history (attempt_id, kind, status, origin, started_at, finished_at, actor_user_id) VALUES (?, ?, 'INTERRUPTED', 'ATTEMPT_JOURNAL', ?, ?, ?)`,
+      [id, kind, startedAt, detectedAt, who]);
+    return 'inserted';
+  });
+}
+
+/** check codes a recovered row may carry when it is inserted (M-3A; written by startup recovery and admin actions later) */
+export const RECOVERY_CHECK_CODES = Object.freeze(['UNREADABLE_WITH_PASSWORD', 'ACCEPTED_BY_NAME'] as const);
+export type RecoveryCheckCode = (typeof RECOVERY_CHECK_CODES)[number];
+
+export interface RecoveredPublished {
+  /** the attempt id from the attempt journal (kept: never replaced by a file-name-derived id) */
+  attemptId: string;
+  kind: string;
+  startedAt: string;
+  actorUserId?: number | null;
+  /** the published backup file (a name, never a path) */
+  fileName: string;
+  fileBytes: number;
+  /** only when the file's header was authenticated with a password; otherwise omitted (never read unauthenticated) */
+  backupId?: string;
+  /** optional check result stored with the row */
+  checkCode?: RecoveryCheckCode;
+  detectedAt?: string;
+}
+
+/**
+ * Phase 9B M-3A: record a backup that was published just before a crash, found through its attempt journal.
+ * UNVERIFIED with origin ATTEMPT_JOURNAL and the JOURNAL's attempt id (migration 0013). Never VERIFIED: that needs a
+ * full password check (upgradeVerified). The file name must be a valid backup name of the same kind; finished_at is
+ * the time in the name. inserted: new row. unchanged: the same attempt and file are already recorded this way.
+ * Anything else (another row for this attempt or this file, or a different backup id) is HISTORY_CONFLICT and nothing
+ * is written: the caller keeps the attempt unresolved.
+ */
+export function recordRecoveredPublished(db: DbAdapter, r: RecoveredPublished): 'inserted' | 'unchanged' {
+  if (!r || typeof r !== 'object') fail('recovered backup');
+  const id = attemptId(r.attemptId);
+  const kind = kindOf(r.kind);
+  const startedAt = ts(r.startedAt, 'start time');
+  const who = actor(r.actorUserId);
+  const parsed = parseBackupName(r.fileName);
+  if (!parsed) fail('file name');
+  if (parsed.kind !== kind) fail('kind (the file name and the journal disagree)');
+  const fileBytes = posInt(r.fileBytes, 'file size');
+  let backupId: string | null = null;
+  if (r.backupId !== undefined) {
+    if (typeof r.backupId !== 'string' || !UUID_V4.test(r.backupId)) fail('backup id');
+    backupId = r.backupId;
+  }
+  let checkCode: RecoveryCheckCode | null = null;
+  if (r.checkCode !== undefined) {
+    if (!(RECOVERY_CHECK_CODES as readonly string[]).includes(r.checkCode)) fail('check code');
+    checkCode = r.checkCode;
+  }
+  const detectedAt = r.detectedAt === undefined ? nowIso() : ts(r.detectedAt, 'detection time');
+  return db.transaction(() => {
+    const a = byAttempt(db, id);
+    const f = byFile(db, r.fileName);
+    if (a || f) {
+      if (a && f && a.id === f.id && a.status === 'UNVERIFIED' && a.origin === 'ATTEMPT_JOURNAL' && a.kind === kind
+        && a.started_at === startedAt && a.file_bytes === fileBytes && (backupId === null || a.backup_id === backupId)) return 'unchanged';
+      throw new HistoryError('HISTORY_CONFLICT');
+    }
+    if (backupId !== null && db.get('SELECT 1 AS x FROM backup_history WHERE backup_id = ?', [backupId])) throw new HistoryError('HISTORY_CONFLICT');
+    db.run(`INSERT INTO backup_history (attempt_id, backup_id, kind, status, origin, started_at, finished_at, file_name, file_bytes,
+              actor_user_id, last_check_at, last_check_code)
+            VALUES (?, ?, ?, 'UNVERIFIED', 'ATTEMPT_JOURNAL', ?, ?, ?, ?, ?, ?, ?)`,
+    [id, backupId, kind, startedAt, parsed.publishedAt, r.fileName, fileBytes, who, checkCode ? detectedAt : null, checkCode]);
     return 'inserted';
   });
 }
@@ -361,9 +428,13 @@ export interface ReconcileResult { discovered: number; markedMissing: number; ig
  * - a non-deleted row whose file is gone (lstat ENOENT, nothing else) -> marked deleted with reason MISSING;
  * - links, folders, `.partial`, `.sqlite`, unknown kinds, malformed names and files of deleted rows -> ignored.
  * If the folder is missing, not a real folder or unreadable, nothing is changed. Running it again changes nothing.
+ * `reservedNames` (Phase 9B M-3A): files named by an unresolved attempt journal are ignored (never given a derived id).
  */
-export function reconcile(db: DbAdapter, encryptedDir: string, fsx: HistoryFs = REAL_FS): ReconcileResult {
+export function reconcile(db: DbAdapter, encryptedDir: string, fsx: HistoryFs = REAL_FS, opts: { reservedNames?: Iterable<string> } = {}): ReconcileResult {
   if (typeof encryptedDir !== 'string' || !path.isAbsolute(encryptedDir)) fail('folder');
+  // Phase 9B M-3A: names of files that an unresolved attempt journal claims; they never get a derived attempt id
+  const reserved = new Set<string>();
+  for (const n of opts.reservedNames ?? []) { if (typeof n !== 'string') fail('reserved name'); reserved.add(n); }
   const out: ReconcileResult = { discovered: 0, markedMissing: 0, ignored: 0, folderUnavailable: false };
   let names: string[];
   try {
@@ -379,7 +450,7 @@ export function reconcile(db: DbAdapter, encryptedDir: string, fsx: HistoryFs = 
   for (const n of names) {
     seen.add(n);
     const p = parseBackupName(n);
-    if (!p || !isHistoryKind(p.kind)) { out.ignored++; continue; }
+    if (!p || !isHistoryKind(p.kind) || reserved.has(n)) { out.ignored++; continue; }
     let st;
     try { st = fsx.lstatSync(path.join(encryptedDir, n)); } catch { out.ignored++; continue; }
     if (!st.isFile() || st.isSymbolicLink() || !(st.size > 0)) { out.ignored++; continue; }

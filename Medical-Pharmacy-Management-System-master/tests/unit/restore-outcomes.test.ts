@@ -43,12 +43,12 @@ describe('lifecycle', () => {
     const [a, b, c, d] = [id(), id(), id(), id()];
     for (const x of [a, b, c, d]) reg.begin(x);
     reg.settleFromResponse(a, 409, 'BACKUP_IN_PROGRESS');
-    reg.settleFromResponse(b, 400, 'RESTORE_WRONG_PASSWORD');
+    reg.settleFromResponse(b, 400, 'RESTORE_UNREADABLE_WITH_PASSWORD');
     reg.running(c);
     reg.settleFromResponse(c, 500, 'RESTORE_FAILED');
     reg.settleFromResponse(d, 400, 'bad code with spaces');
     expect(reg.get(a)).toMatchObject({ state: 'REFUSED', code: 'BACKUP_IN_PROGRESS', dataState: 'UNCHANGED' });
-    expect(reg.get(b)).toMatchObject({ state: 'FAILED', code: 'RESTORE_WRONG_PASSWORD', dataState: 'UNCHANGED' });
+    expect(reg.get(b)).toMatchObject({ state: 'FAILED', code: 'RESTORE_UNREADABLE_WITH_PASSWORD', dataState: 'UNCHANGED' });
     expect(reg.get(c)).toMatchObject({ state: 'FAILED', code: 'RESTORE_FAILED', dataState: 'UNKNOWN' });
     expect(reg.get(d)).toMatchObject({ state: 'FAILED', code: 'RESTORE_FAILED', dataState: 'UNCHANGED' }); // unsafe text never stored
   });

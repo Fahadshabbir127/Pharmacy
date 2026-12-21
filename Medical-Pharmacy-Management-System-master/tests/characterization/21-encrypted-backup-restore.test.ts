@@ -143,7 +143,7 @@ describe('encrypted backups: password, manual backup, history, restore', () => {
 
       // --- refusals: data unchanged each time
       const restoreListed = (b: Record<string, unknown>) => admin.post('/backup/restore', b);
-      expect((await restoreListed({ fileName, password: 'Wrong-Password 99' })).body.code).toBe('RESTORE_WRONG_PASSWORD');
+      expect((await restoreListed({ fileName, password: 'Wrong-Password 99' })).body.code).toBe('RESTORE_UNREADABLE_WITH_PASSWORD');
       expect((await restoreListed({ fileName })).body.code).toBe('BACKUP_PASSWORD_REQUIRED');
       expect((await restoreListed({ fileName: '../khushi_pharmacy.sqlite', password: PASSWORD })).status).toBe(400);
       expect((await restoreListed({ fileName: 'manual-20200101T000000Z-00000000.btbackup', password: PASSWORD })).status).toBe(404);
@@ -151,7 +151,7 @@ describe('encrypted backups: password, manual backup, history, restore', () => {
       expect((await upload(admin, tampered, PASSWORD)).body.code).toBe('RESTORE_DAMAGED');
       expect((await upload(admin, Buffer.from('SQLite format 3\0' + 'x'.repeat(200)), PASSWORD)).body.code).toBe('RESTORE_NOT_A_BACKUP');
       expect((await upload(admin, backupFile, null)).body.code).toBe('BACKUP_PASSWORD_REQUIRED');
-      expect((await upload(admin, backupFile, 'Wrong-Password 99')).body.code).toBe('RESTORE_WRONG_PASSWORD');
+      expect((await upload(admin, backupFile, 'Wrong-Password 99')).body.code).toBe('RESTORE_UNREADABLE_WITH_PASSWORD');
       expect(sha(srv.dbFile)).toBe(dbBefore);
       expect(await supplierNames(admin)).toEqual(expect.arrayContaining(['Marker A (in backup)', 'Marker B (after backup)']));
 
@@ -217,7 +217,7 @@ describe('encrypted backups: password, manual backup, history, restore', () => {
       // --- the password can be changed with the current one; old backups still restore with the old password
       const changed = await setPwd({ newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD, currentPassword: PASSWORD, acknowledged: true });
       expect(changed.status).toBe(200);
-      expect((await restoreListed({ fileName, password: NEW_PASSWORD })).body.code).toBe('RESTORE_WRONG_PASSWORD');
+      expect((await restoreListed({ fileName, password: NEW_PASSWORD })).body.code).toBe('RESTORE_UNREADABLE_WITH_PASSWORD');
 
       // --- legacy export/import still works
       const exp = await admin.post('/backup/export', { password: 'Backup123!' });
@@ -336,8 +336,8 @@ describe('DATA-002: restore outcomes by request id (lifecycle, rollback, concurr
 
       // a request refused before it could start (wrong password) left the data unchanged
       const idW = crypto.randomUUID();
-      expect((await upload(admin, backupFile, 'Wrong-Password 99', idW)).body.code).toBe('RESTORE_WRONG_PASSWORD');
-      expect((await outcome(admin, idW)).body).toEqual(expect.objectContaining({ state: 'FAILED', code: 'RESTORE_WRONG_PASSWORD', dataState: 'UNCHANGED' }));
+      expect((await upload(admin, backupFile, 'Wrong-Password 99', idW)).body.code).toBe('RESTORE_UNREADABLE_WITH_PASSWORD');
+      expect((await outcome(admin, idW)).body).toEqual(expect.objectContaining({ state: 'FAILED', code: 'RESTORE_UNREADABLE_WITH_PASSWORD', dataState: 'UNCHANGED' }));
 
       // (4)(5) two restores sent at the same time: each id holds exactly its own request's outcome
       const [id1, id2] = [crypto.randomUUID(), crypto.randomUUID()];

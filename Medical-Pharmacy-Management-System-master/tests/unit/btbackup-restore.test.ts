@@ -35,7 +35,7 @@ describe('openBtbackupForRestore', () => {
 
   it('wrong or missing password', async () => {
     const file = await encodeBackup(fakeSqlite(), base);
-    expect(await code(openBtbackupForRestore(file, 'Wrong-Secret 2026'))).toBe('RESTORE_WRONG_PASSWORD');
+    expect(await code(openBtbackupForRestore(file, 'Wrong-Secret 2026'))).toBe('RESTORE_UNREADABLE_WITH_PASSWORD');
     expect(await code(openBtbackupForRestore(file, ''))).toBe('BACKUP_PASSWORD_REQUIRED');
     expect(await code(openBtbackupForRestore(file, undefined))).toBe('BACKUP_PASSWORD_REQUIRED');
   });

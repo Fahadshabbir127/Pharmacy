@@ -207,6 +207,14 @@ These were found in the M1b review and are accepted as open; none of them is fix
   next start, not right after the restore.
 - **M3** — attempt journal (writes `recordInterrupted` after a crash) and a full password/integrity re-check that
   upgrades UNVERIFIED rows and records check results.
+  - **M-3A (groundwork, implemented):** `recordRecoveredPublished` (UNVERIFIED, origin `ATTEMPT_JOURNAL`, the journal's
+    attempt id; idempotent; conflicts change nothing), `recordInterrupted` keeps the journal's actor, `reconcile` takes
+    `reservedNames` (files named by an unresolved journal never get a derived attempt id), and
+    `server/backup/headerCheck.ts` authenticates only a backup's header with a password (`AUTHENTICATED` with the
+    backup id, or the neutral `UNREADABLE_WITH_PASSWORD`; never "wrong password"). Nothing in production calls these
+    yet: the journal store (M-3B, native addon) and the engine wiring, startup recovery and guards (M-3C to M-3E) wait
+    for the native-addon prerequisites. A `.btbackup` restore whose header cannot be authenticated now answers
+    `RESTORE_UNREADABLE_WITH_PASSWORD` (was `RESTORE_WRONG_PASSWORD`).
 - **M4** — after a restore, re-record the pre-restore backup's row in the restored database.
 - **M5** — the `onclose` engine kind (the engine currently supports `manual`, `scheduled`, `prerestore`).
 - **Future** — `premigration` kind and encrypted pre-migration / pre-restore safety backups.

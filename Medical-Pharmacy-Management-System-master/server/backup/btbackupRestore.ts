@@ -25,7 +25,7 @@ export type RestoreOpenCode =
   | 'BACKUP_PASSWORD_REQUIRED'
   | 'RESTORE_NOT_A_BACKUP'
   | 'RESTORE_UNSUPPORTED_VERSION'
-  | 'RESTORE_WRONG_PASSWORD'
+  | 'RESTORE_UNREADABLE_WITH_PASSWORD'
   | 'RESTORE_DAMAGED'
   | 'RESTORE_TOO_LARGE'
   | 'RESTORE_UNSUPPORTED_FILE';
@@ -34,14 +34,15 @@ const MESSAGES: Record<RestoreOpenCode, string> = {
   BACKUP_PASSWORD_REQUIRED: 'Enter the password this backup was made with.',
   RESTORE_NOT_A_BACKUP: 'This file is not a BrainTech encrypted backup (.btbackup). Your data is unchanged.',
   RESTORE_UNSUPPORTED_VERSION: 'This backup was made by a newer or unknown version of the program and cannot be read. Your data is unchanged.',
-  RESTORE_WRONG_PASSWORD: 'Wrong backup password, or the beginning of the file is damaged. Your data is unchanged.',
+  // Phase 9B M-3A (decision 7): a failed header check is reported neutrally; it never claims the password is wrong
+  RESTORE_UNREADABLE_WITH_PASSWORD: 'The backup could not be opened with this password: the password may be different from the one this backup was made with, or the beginning of the file is damaged. Your data is unchanged.',
   RESTORE_DAMAGED: 'The backup file is damaged or was changed after it was made. Your data is unchanged.',
   RESTORE_TOO_LARGE: 'This backup file is larger than the supported size for a restore. Your data is unchanged.',
   RESTORE_UNSUPPORTED_FILE: 'This backup cannot be restored by this program (it is marked as an unfinished restore). Your data is unchanged.',
 };
 
 export const RESTORE_OPEN_STATUS: Record<RestoreOpenCode, number> = {
-  BACKUP_PASSWORD_REQUIRED: 400, RESTORE_NOT_A_BACKUP: 400, RESTORE_UNSUPPORTED_VERSION: 400, RESTORE_WRONG_PASSWORD: 400,
+  BACKUP_PASSWORD_REQUIRED: 400, RESTORE_NOT_A_BACKUP: 400, RESTORE_UNSUPPORTED_VERSION: 400, RESTORE_UNREADABLE_WITH_PASSWORD: 400,
   RESTORE_DAMAGED: 400, RESTORE_TOO_LARGE: 413, RESTORE_UNSUPPORTED_FILE: 400,
 };
 
@@ -69,7 +70,7 @@ export async function openBtbackupForRestore(file: Buffer, password: unknown): P
   } catch (e) {
     if (isBackupError(e)) {
       switch (e.code) {
-        case 'WRONG_SECRET_OR_HEADER_DAMAGED': throw new RestoreOpenError('RESTORE_WRONG_PASSWORD');
+        case 'WRONG_SECRET_OR_HEADER_DAMAGED': throw new RestoreOpenError('RESTORE_UNREADABLE_WITH_PASSWORD');
         case 'UNSUPPORTED_VERSION': throw new RestoreOpenError('RESTORE_UNSUPPORTED_VERSION');
         case 'NOT_A_BACKUP': throw new RestoreOpenError('RESTORE_NOT_A_BACKUP');
         case 'FILE_TOO_LARGE': throw new RestoreOpenError('RESTORE_TOO_LARGE');
