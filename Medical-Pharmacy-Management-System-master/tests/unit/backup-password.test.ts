@@ -166,6 +166,15 @@ describe('desktop-app vault (parentPort protocol)', () => {
     expect(lateAnswers).toEqual([{ ok: true, changedAt: '2026-12-20T10:00:00.000Z' }]);
   });
 
+  it('M-1: store passes the sequence number to the desktop app with the request', async () => {
+    const p = fakePort();
+    const v = parentPortBackupPasswordVault(p.port, { state: 'NOT_SET', storageAvailable: true });
+    const a = v.store(GOOD, undefined, 4);
+    expect(p.sent[0]).toMatchObject({ type: 'backup-password:store', secret: GOOD, seq: 4 });
+    p.reply({ type: 'backup-password:stored', id: p.sent[0].id, ok: true, changedAt: '2026-12-20T10:00:00.000Z' });
+    await a;
+  });
+
   it('store: a message that cannot be sent is definitely not stored (STORAGE_FAILED)', async () => {
     const v = parentPortBackupPasswordVault({ postMessage: () => { throw new Error('closed'); }, on: () => undefined }, { state: 'NOT_SET', storageAvailable: true }, 50);
     expect(await code(v.store(GOOD))).toBe('STORAGE_FAILED');
@@ -240,8 +249,9 @@ describe('DATA-001: a save that cannot be confirmed never leaves an ambiguous pa
     expect(await code(m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: false }))).toBe('ACKNOWLEDGEMENT_REQUIRED');
     await m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true });
     expect(m.current()).toBe('Third-Secret 333');
-    // the answer to the first, superseded save arrives late: it must not change anything
-    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    // a late "failed" answer to the first, superseded save must not change anything (M-1: a late "stored" answer
+    // after a newer save took effect makes the state UNCERTAIN instead; see the ORDER_CONFLICT test)
+    lates[0]({ ok: false });
     expect(m.current()).toBe('Third-Secret 333');
     expect(m.status().changedAt).toBe('2026-12-20T12:00:00.000Z');
   });
@@ -307,13 +317,74 @@ describe('DATA-001: late settlement is audited, without secrets', () => {
     expect(m.current()).toBe(GOOD);
   });
 
-  it('an answer for a superseded save is neither applied nor audited (generation guard)', async () => {
+  it('M-1: a late "failed" answer for a superseded save is neither applied nor audited (generation guard)', async () => {
     const { m, lates, audits } = harness();
     await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
     await m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true }, { userId: 8 });
-    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    lates[0]({ ok: false });
     expect(audits).toEqual([]);
     expect(m.current()).toBe('Third-Secret 333');
+  });
+
+  it('M-1: a late "stored" answer for an older save AFTER a newer save took effect -> UNCERTAIN, audited as ORDER_CONFLICT', async () => {
+    const { m, lates, audits, logs } = harness();
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
+    await m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true }, { userId: 8 });
+    expect(m.current()).toBe('Third-Secret 333');
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    // the file may now hold the older password: neither is used
+    expect(m.status().state).toBe('UNCERTAIN');
+    expect(m.current()).toBeNull();
+    expect(audits).toEqual([{ ...LATE_SETTLEMENT_AUDIT.ORDER_CONFLICT, context: CTX }]);
+    expect(logs.join('\n')).toContain('older backup password save was confirmed after a newer one');
+    for (const secret of [GOOD, OTHER, 'Third-Secret 333']) expect(JSON.stringify({ audits, logs })).not.toContain(secret);
+    // setting again settles it (no current password needed: it is unknown)
+    await m.set({ newPassword: 'Fourth-Secret 44', confirmPassword: 'Fourth-Secret 44', acknowledged: true });
+    expect(m.current()).toBe('Fourth-Secret 44');
+  });
+
+  it('M-1: an older answer that arrives while the newer save is still running is ignored; the newer save then takes effect', async () => {
+    const lates: Array<(r: any) => void> = [];
+    let release!: () => void;
+    let calls = 0;
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => SET_GOOD,
+      store: (_s, onLate) => {
+        if (calls++ === 0) { if (onLate) lates.push(onLate); return Promise.reject(new BackupPasswordError('STORAGE_UNCONFIRMED')); }
+        return new Promise((r) => { release = () => r({ changedAt: '2026-12-20T12:00:00.000Z' }); });
+      },
+    };
+    const audits: string[] = [];
+    const m = new BackupPasswordManager(vault, () => undefined, (o) => { audits.push(o); });
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    const second = m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true });
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' }); // the desktop app wrote the older save first, as it must
+    expect(m.status().state).toBe('UNCERTAIN');
+    release();
+    await second;
+    expect(m.status()).toMatchObject({ state: 'SET', changedAt: '2026-12-20T12:00:00.000Z' });
+    expect(m.current()).toBe('Third-Secret 333');
+    expect(audits).toEqual([]);
+  });
+
+  it('M-1: every save is sent with an increasing sequence number', async () => {
+    const seqs: Array<number | undefined> = [];
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => ({ state: 'NOT_SET', storageAvailable: true }),
+      store: async (_s, _l, seq) => { seqs.push(seq); if (seqs.length === 2) throw new BackupPasswordError('STORAGE_FAILED'); return { changedAt: null }; },
+    };
+    const m = new BackupPasswordManager(vault);
+    await m.set({ newPassword: GOOD, confirmPassword: GOOD, acknowledged: true });
+    expect(await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }))).toBe('STORAGE_FAILED');
+    await m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true });
+    expect(seqs).toEqual([1, 2, 3]);
+  });
+
+  it('M-1: the ORDER_CONFLICT audit text is fixed and contains no secret', () => {
+    expect(lateSettlementAudit('ORDER_CONFLICT')).toEqual(LATE_SETTLEMENT_AUDIT.ORDER_CONFLICT);
+    expect(LATE_SETTLEMENT_AUDIT.ORDER_CONFLICT.action).toBe('BACKUP_PASSWORD_ORDER_CONFLICT');
   });
 
   it('a failing audit writer never changes the settled state', async () => {

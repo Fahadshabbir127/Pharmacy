@@ -47,8 +47,10 @@ export interface BackupPasswordVault {
    * Store the secret durably and resolve with the time it was written. Throws BackupPasswordError:
    * STORAGE_UNAVAILABLE / STORAGE_FAILED (definitely not stored) or STORAGE_UNCONFIRMED (no answer in time: maybe
    * stored); for STORAGE_UNCONFIRMED, `onLate` receives the real answer if it still arrives.
+   * `seq` (M-1) numbers the saves of this server process in increasing order; the desktop app writes them in that
+   * order and refuses an older one after a newer one.
    */
-  store(secret: string, onLate?: LateStoreResult): Promise<{ changedAt: string | null }>;
+  store(secret: string, onLate?: LateStoreResult, seq?: number): Promise<{ changedAt: string | null }>;
 }
 
 export type BackupPasswordErrorCode =
@@ -120,16 +122,19 @@ export class BackupPasswordManager {
   private saving = false;
   /** increases with every save attempt: a late answer only counts for the attempt that is still the latest */
   private generation = 0;
+  /** M-1: the generation of the save whose password is in effect (0: none from this process) */
+  private committedGeneration = 0;
 
   /**
    * @param onLateSettled called once when a save that ended UNCERTAIN is settled by its late answer (STORED or FAILED),
    *   with the `context` given to that set() call (e.g. who started the save, for the audit log). Never receives the
-   *   password. Not called for a superseded save (the generation guard ignores its answer).
+   *   password. Not called for a superseded save (the generation guard ignores its answer), except ORDER_CONFLICT:
+   *   an older save confirmed after a newer one was committed (M-1), which makes the state UNCERTAIN.
    */
   constructor(
     private readonly vault: BackupPasswordVault,
     private readonly log: (line: string) => void = () => undefined,
-    private readonly onLateSettled: (outcome: 'STORED' | 'FAILED', context: unknown) => void = () => undefined,
+    private readonly onLateSettled: (outcome: 'STORED' | 'FAILED' | 'ORDER_CONFLICT', context: unknown) => void = () => undefined,
   ) {
     const i = vault.initial();
     this.storageAvailable = i.storageAvailable;
@@ -174,7 +179,7 @@ export class BackupPasswordManager {
     try {
       let saved: { changedAt: string | null } | undefined;
       try {
-        saved = await this.vault.store(newSecret, (late) => this.settleLate(generation, newSecret, before, late, context));
+        saved = await this.vault.store(newSecret, (late) => this.settleLate(generation, newSecret, before, late, context), generation);
       } catch (e) {
         const err = e instanceof BackupPasswordError ? e : new BackupPasswordError('STORAGE_FAILED');
         if (err.code === 'STORAGE_UNCONFIRMED') {
@@ -187,6 +192,7 @@ export class BackupPasswordManager {
       this.secret = newSecret;
       this.state = 'SET';
       this.changedAt = saved?.changedAt ?? new Date().toISOString();
+      this.committedGeneration = generation;
       return { changed: changing };
     } finally {
       this.saving = false;
@@ -195,7 +201,17 @@ export class BackupPasswordManager {
 
   /** the answer to a save that timed out: follow it exactly, unless a newer save has been started since */
   private settleLate(generation: number, newSecret: string, before: { state: BackupPasswordState; secret: string | null; changedAt: string | null }, late: Parameters<LateStoreResult>[0], context: unknown): void {
+    if (late.ok && generation < this.committedGeneration) {
+      // M-1 defence: an older save says it was stored after a newer one took effect. The desktop app writes saves in
+      // order, so this should not happen; if it does, the file may hold the older password: trust neither
+      this.state = 'UNCERTAIN';
+      this.secret = null;
+      this.log('[BACKUP-PASSWORD] an older backup password save was confirmed after a newer one; backups are paused until the backup password is set again');
+      try { this.onLateSettled('ORDER_CONFLICT', context); } catch { /* reporting must never change the state */ }
+      return;
+    }
     if (generation !== this.generation || this.state !== 'UNCERTAIN') return;
+    if (late.ok) this.committedGeneration = generation;
     this.settleLateState(newSecret, before, late);
     try { this.onLateSettled(late.ok ? 'STORED' : 'FAILED', context); } catch { /* reporting must never change the state */ }
   }
@@ -247,7 +263,7 @@ const isoOrNull = (v: unknown): string | null => (typeof v === 'string' && /^\d{
 
 /**
  * Vault of the desktop app: the main process encrypts and stores the password. Request/response over the
- * utilityProcess parentPort: { type: 'backup-password:store', id, secret } -> { type: 'backup-password:stored', id,
+ * utilityProcess parentPort: { type: 'backup-password:store', id, secret, seq } -> { type: 'backup-password:stored', id,
  * ok, code?, changedAt? }. A missing or malformed startup field means "not set, storage unavailable" (fail closed).
  * No answer within `timeoutMs` -> STORAGE_UNCONFIRMED; an answer that still arrives within `lateMs` is passed to the
  * caller's `onLate`.
@@ -282,7 +298,7 @@ export function parentPortBackupPasswordVault(port: MessagePort, startup: unknow
   return {
     persistent: true,
     initial: () => ({ state, secret: initialSecret, storageAvailable, changedAt: initialChangedAt }),
-    store: (secret: string, onLate?: LateStoreResult) => new Promise<{ changedAt: string | null }>((resolve, reject) => {
+    store: (secret: string, onLate?: LateStoreResult, seq?: number) => new Promise<{ changedAt: string | null }>((resolve, reject) => {
       const id = crypto.randomUUID();
       const timer = setTimeout(() => {
         waiting.delete(id);
@@ -294,7 +310,7 @@ export function parentPortBackupPasswordVault(port: MessagePort, startup: unknow
       }, timeoutMs);
       waiting.set(id, { resolve, reject, timer });
       try {
-        port.postMessage({ type: 'backup-password:store', id, secret });
+        port.postMessage({ type: 'backup-password:store', id, secret, seq });
       } catch {
         // the message was never sent: definitely not stored
         waiting.delete(id);

@@ -12,9 +12,16 @@ export const LATE_SETTLEMENT_AUDIT = Object.freeze({
     action: 'BACKUP_PASSWORD_LATE_FAILED',
     description: 'A delayed backup password save failed; the previous backup password setting is in effect',
   }),
+  /** M-1: an older save was confirmed after a newer one: it is not known which password is stored */
+  ORDER_CONFLICT: Object.freeze({
+    action: 'BACKUP_PASSWORD_ORDER_CONFLICT',
+    description: 'An older backup password save was confirmed after a newer one; backups are paused until the backup password is set again',
+  }),
 } as const);
 
+export type LateSettlementOutcome = keyof typeof LATE_SETTLEMENT_AUDIT;
+
 /** the audit entry for a late settlement */
-export function lateSettlementAudit(outcome: 'STORED' | 'FAILED'): { action: string; description: string } {
-  return outcome === 'STORED' ? LATE_SETTLEMENT_AUDIT.STORED : LATE_SETTLEMENT_AUDIT.FAILED;
+export function lateSettlementAudit(outcome: LateSettlementOutcome): { action: string; description: string } {
+  return LATE_SETTLEMENT_AUDIT[outcome] ?? LATE_SETTLEMENT_AUDIT.FAILED;
 }
