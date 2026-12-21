@@ -7,6 +7,7 @@ import {
   BackupPasswordError, BackupPasswordManager, isAcceptableBackupPassword, memoryBackupPasswordVault, parentPortBackupPasswordVault,
   type BackupPasswordVault,
 } from '../../server/backup/backupPassword';
+import { lateSettlementAudit, LATE_SETTLEMENT_AUDIT } from '../../server/backup/backupPasswordAudit';
 
 const GOOD = 'Pharmacy-Backup 2026';
 const OTHER = 'Another-Secret 77';
@@ -25,6 +26,7 @@ function fakeVault(opts: { initial?: ReturnType<BackupPasswordVault['initial']>;
       if (opts.fail === 'raw') throw new Error('disk exploded');
       if (opts.fail) throw new BackupPasswordError(opts.fail);
       stored.push(s);
+      return { changedAt: '2026-12-20T10:00:00.000Z' };
     },
   };
   return { vault, stored };
@@ -41,7 +43,7 @@ describe('password rule', () => {
 describe('BackupPasswordManager', () => {
   it('starts NOT_SET; current() is null; memory vault is not persistent', () => {
     const m = new BackupPasswordManager(memoryBackupPasswordVault());
-    expect(m.status()).toEqual({ state: 'NOT_SET', persistent: false, storageAvailable: true });
+    expect(m.status()).toEqual({ state: 'NOT_SET', persistent: false, storageAvailable: true, changedAt: null });
     expect(m.current()).toBeNull();
   });
 
@@ -57,6 +59,7 @@ describe('BackupPasswordManager', () => {
     expect(await m.set({ newPassword: GOOD, confirmPassword: GOOD, acknowledged: true })).toEqual({ changed: false });
     expect(stored).toEqual([GOOD]);
     expect(m.status().state).toBe('SET');
+    expect(m.status().changedAt).toBe('2026-12-20T10:00:00.000Z');
     expect(m.current()).toBe(GOOD);
   });
 
@@ -98,7 +101,7 @@ describe('BackupPasswordManager', () => {
 
   it('a second save while one is running is refused (BUSY)', async () => {
     let release!: () => void;
-    const vault: BackupPasswordVault = { persistent: true, initial: () => ({ state: 'NOT_SET', storageAvailable: true }), store: () => new Promise<void>((r) => { release = r; }) };
+    const vault: BackupPasswordVault = { persistent: true, initial: () => ({ state: 'NOT_SET', storageAvailable: true }), store: () => new Promise((r) => { release = () => r({ changedAt: null }); }) };
     const m = new BackupPasswordManager(vault);
     const first = m.set({ newPassword: GOOD, confirmPassword: GOOD, acknowledged: true });
     expect(await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, acknowledged: true }))).toBe('BUSY');
@@ -130,10 +133,13 @@ describe('desktop-app vault (parentPort protocol)', () => {
 
   it('reads the startup state; malformed or missing startup data fails closed (NOT_SET, no storage)', () => {
     const p = fakePort();
-    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: GOOD, storageAvailable: true }).initial()).toEqual({ state: 'SET', secret: GOOD, storageAvailable: true });
-    expect(parentPortBackupPasswordVault(p.port, { state: 'UNREADABLE', storageAvailable: true }).initial()).toEqual({ state: 'UNREADABLE', secret: undefined, storageAvailable: true });
-    expect(parentPortBackupPasswordVault(p.port, undefined).initial()).toEqual({ state: 'NOT_SET', secret: undefined, storageAvailable: false });
-    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: '' }).initial()).toEqual({ state: 'NOT_SET', secret: undefined, storageAvailable: false });
+    const at = '2026-12-01T09:00:00.000Z';
+    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: GOOD, storageAvailable: true, changedAt: at }).initial()).toEqual({ state: 'SET', secret: GOOD, storageAvailable: true, changedAt: at });
+    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: GOOD, storageAvailable: true }).initial()).toEqual({ state: 'SET', secret: GOOD, storageAvailable: true, changedAt: null });
+    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: GOOD, storageAvailable: true, changedAt: 'yesterday' }).initial().changedAt).toBeNull();
+    expect(parentPortBackupPasswordVault(p.port, { state: 'UNREADABLE', storageAvailable: true }).initial()).toEqual({ state: 'UNREADABLE', secret: undefined, storageAvailable: true, changedAt: null });
+    expect(parentPortBackupPasswordVault(p.port, undefined).initial()).toEqual({ state: 'NOT_SET', secret: undefined, storageAvailable: false, changedAt: null });
+    expect(parentPortBackupPasswordVault(p.port, { state: 'SET', secret: '' }).initial()).toEqual({ state: 'NOT_SET', secret: undefined, storageAvailable: false, changedAt: null });
   });
 
   it('store: sends one request and resolves on the matching reply; a failure reply rejects with its code', async () => {
@@ -143,16 +149,190 @@ describe('desktop-app vault (parentPort protocol)', () => {
     expect(p.sent).toHaveLength(1);
     expect(p.sent[0]).toMatchObject({ type: 'backup-password:store', secret: GOOD });
     p.reply({ type: 'backup-password:stored', id: 'someone-else', ok: true }); // ignored
-    p.reply({ type: 'backup-password:stored', id: p.sent[0].id, ok: true });
-    await ok;
+    p.reply({ type: 'backup-password:stored', id: p.sent[0].id, ok: true, changedAt: '2026-12-20T10:00:00.000Z' });
+    expect(await ok).toEqual({ changedAt: '2026-12-20T10:00:00.000Z' });
     const bad = v.store(OTHER);
     p.reply({ type: 'backup-password:stored', id: p.sent[1].id, ok: false, code: 'STORAGE_UNAVAILABLE' });
     expect(await code(bad)).toBe('STORAGE_UNAVAILABLE');
   });
 
-  it('store: no reply within the timeout -> STORAGE_FAILED', async () => {
+  it('store: no reply within the timeout -> STORAGE_UNCONFIRMED (maybe stored); a late answer is passed on once', async () => {
     const p = fakePort();
     const v = parentPortBackupPasswordVault(p.port, { state: 'NOT_SET', storageAvailable: true }, 50);
+    const lateAnswers: unknown[] = [];
+    expect(await code(v.store(GOOD, (r) => lateAnswers.push(r)))).toBe('STORAGE_UNCONFIRMED');
+    p.reply({ type: 'backup-password:stored', id: p.sent[0].id, ok: true, changedAt: '2026-12-20T10:00:00.000Z' });
+    p.reply({ type: 'backup-password:stored', id: p.sent[0].id, ok: true }); // a duplicate is ignored
+    expect(lateAnswers).toEqual([{ ok: true, changedAt: '2026-12-20T10:00:00.000Z' }]);
+  });
+
+  it('store: a message that cannot be sent is definitely not stored (STORAGE_FAILED)', async () => {
+    const v = parentPortBackupPasswordVault({ postMessage: () => { throw new Error('closed'); }, on: () => undefined }, { state: 'NOT_SET', storageAvailable: true }, 50);
     expect(await code(v.store(GOOD))).toBe('STORAGE_FAILED');
+  });
+});
+
+describe('DATA-001: a save that cannot be confirmed never leaves an ambiguous password in use', () => {
+  /** a vault whose saves never answer in time; the test delivers the late answer */
+  function unconfirmedVault(initial: ReturnType<BackupPasswordVault['initial']>) {
+    const lates: Array<(r: any) => void> = [];
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => initial,
+      store: async (_s, onLate) => { if (onLate) lates.push(onLate); throw new BackupPasswordError('STORAGE_UNCONFIRMED'); },
+    };
+    return { vault, lates };
+  }
+  const SET_GOOD = { state: 'SET' as const, secret: GOOD, storageAvailable: true, changedAt: '2026-12-01T09:00:00.000Z' };
+
+  it('no confirmation -> UNCERTAIN: no password is used for backups', async () => {
+    const { vault } = unconfirmedVault(SET_GOOD);
+    const m = new BackupPasswordManager(vault);
+    expect(await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }))).toBe('STORAGE_UNCONFIRMED');
+    expect(m.status().state).toBe('UNCERTAIN');
+    expect(m.current()).toBeNull();
+  });
+
+  it('a late "stored" answer makes the NEW password current, with its time', async () => {
+    const { vault, lates } = unconfirmedVault(SET_GOOD);
+    const logs: string[] = [];
+    const m = new BackupPasswordManager(vault, (l) => logs.push(l));
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    expect(m.status()).toMatchObject({ state: 'SET', changedAt: '2026-12-20T11:00:00.000Z' });
+    expect(m.current()).toBe(OTHER);
+    expect(logs.join('\n')).not.toContain(OTHER);
+  });
+
+  it('a late "failed" answer restores the PREVIOUS password and time', async () => {
+    const { vault, lates } = unconfirmedVault(SET_GOOD);
+    const m = new BackupPasswordManager(vault);
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    lates[0]({ ok: false });
+    expect(m.status()).toMatchObject({ state: 'SET', changedAt: '2026-12-01T09:00:00.000Z' });
+    expect(m.current()).toBe(GOOD);
+  });
+
+  it('from NOT_SET, a late failure returns to NOT_SET', async () => {
+    const { vault, lates } = unconfirmedVault({ state: 'NOT_SET', storageAvailable: true });
+    const m = new BackupPasswordManager(vault);
+    await code(m.set({ newPassword: GOOD, confirmPassword: GOOD, acknowledged: true }));
+    expect(m.status().state).toBe('UNCERTAIN');
+    lates[0]({ ok: false });
+    expect(m.status().state).toBe('NOT_SET');
+    expect(m.current()).toBeNull();
+  });
+
+  it('UNCERTAIN: setting again needs no current password (it is unknown) but still the acknowledgement; a stale late answer is ignored', async () => {
+    const answers: Array<'unconfirmed' | 'ok'> = ['unconfirmed', 'ok'];
+    const lates: Array<(r: any) => void> = [];
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => SET_GOOD,
+      store: async (_s, onLate) => {
+        if (answers.shift() === 'unconfirmed') { if (onLate) lates.push(onLate); throw new BackupPasswordError('STORAGE_UNCONFIRMED'); }
+        return { changedAt: '2026-12-20T12:00:00.000Z' };
+      },
+    };
+    const m = new BackupPasswordManager(vault);
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    expect(m.status().state).toBe('UNCERTAIN');
+    expect(await code(m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: false }))).toBe('ACKNOWLEDGEMENT_REQUIRED');
+    await m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true });
+    expect(m.current()).toBe('Third-Secret 333');
+    // the answer to the first, superseded save arrives late: it must not change anything
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    expect(m.current()).toBe('Third-Secret 333');
+    expect(m.status().changedAt).toBe('2026-12-20T12:00:00.000Z');
+  });
+
+  it('a definite failure while UNCERTAIN keeps UNCERTAIN (still unknown which password is stored)', async () => {
+    const answers: Array<'unconfirmed' | 'fail'> = ['unconfirmed', 'fail'];
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => SET_GOOD,
+      store: async () => { throw new BackupPasswordError(answers.shift() === 'unconfirmed' ? 'STORAGE_UNCONFIRMED' : 'STORAGE_FAILED'); },
+    };
+    const m = new BackupPasswordManager(vault);
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    expect(await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, acknowledged: true }))).toBe('STORAGE_FAILED');
+    expect(m.status().state).toBe('UNCERTAIN');
+    expect(m.current()).toBeNull();
+  });
+});
+
+describe('DATA-001: late settlement is audited, without secrets', () => {
+  const SET_GOOD = { state: 'SET' as const, secret: GOOD, storageAvailable: true, changedAt: '2026-12-01T09:00:00.000Z' };
+  /** a vault whose first save never answers in time (the test delivers the late answer); later saves succeed */
+  function vaultWithLate() {
+    const lates: Array<(r: any) => void> = [];
+    let calls = 0;
+    const vault: BackupPasswordVault = {
+      persistent: true,
+      initial: () => SET_GOOD,
+      store: async (_s, onLate) => {
+        if (calls++ === 0) { if (onLate) lates.push(onLate); throw new BackupPasswordError('STORAGE_UNCONFIRMED'); }
+        return { changedAt: '2026-12-20T12:00:00.000Z' };
+      },
+    };
+    return { vault, lates };
+  }
+  /** what the server writes for a settlement: the fixed audit entry plus who started the save */
+  function harness() {
+    const audits: Array<{ action: string; description: string; context: unknown }> = [];
+    const logs: string[] = [];
+    const { vault, lates } = vaultWithLate();
+    const m = new BackupPasswordManager(vault, (l) => logs.push(l), (outcome, context) => {
+      const a = lateSettlementAudit(outcome);
+      audits.push({ action: a.action, description: a.description, context });
+    });
+    return { m, lates, audits, logs };
+  }
+  const CTX = { userId: 7, fullName: 'Owner' };
+
+  it('a late "stored" answer writes BACKUP_PASSWORD_LATE_CONFIRMED once, with the context of the save', async () => {
+    const { m, lates, audits } = harness();
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
+    expect(audits).toEqual([]);
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    expect(audits).toEqual([{ ...LATE_SETTLEMENT_AUDIT.STORED, context: CTX }]);
+    expect(m.current()).toBe(OTHER);
+  });
+
+  it('a late "failed" answer writes BACKUP_PASSWORD_LATE_FAILED once, with the context of the save', async () => {
+    const { m, lates, audits } = harness();
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
+    lates[0]({ ok: false });
+    expect(audits).toEqual([{ ...LATE_SETTLEMENT_AUDIT.FAILED, context: CTX }]);
+    expect(m.current()).toBe(GOOD);
+  });
+
+  it('an answer for a superseded save is neither applied nor audited (generation guard)', async () => {
+    const { m, lates, audits } = harness();
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
+    await m.set({ newPassword: 'Third-Secret 333', confirmPassword: 'Third-Secret 333', acknowledged: true }, { userId: 8 });
+    lates[0]({ ok: true, changedAt: '2026-12-20T11:00:00.000Z' });
+    expect(audits).toEqual([]);
+    expect(m.current()).toBe('Third-Secret 333');
+  });
+
+  it('a failing audit writer never changes the settled state', async () => {
+    const { vault, lates } = vaultWithLate();
+    const m = new BackupPasswordManager(vault, () => undefined, () => { throw new Error('audit store down'); });
+    await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }));
+    lates[0]({ ok: true, changedAt: null });
+    expect(m.status().state).toBe('SET');
+    expect(m.current()).toBe(OTHER);
+  });
+
+  it('no password appears in any audit entry, audit text or log line', async () => {
+    for (const ok of [true, false]) {
+      const { m, lates, audits, logs } = harness();
+      await code(m.set({ newPassword: OTHER, confirmPassword: OTHER, currentPassword: GOOD, acknowledged: true }, CTX));
+      lates[0](ok ? { ok: true, changedAt: null } : { ok: false });
+      const everything = JSON.stringify({ audits, logs, fixed: LATE_SETTLEMENT_AUDIT });
+      for (const secret of [GOOD, OTHER]) expect(everything).not.toContain(secret);
+      expect(audits).toHaveLength(1);
+    }
   });
 });

@@ -79,7 +79,7 @@ export class BackendSupervisor {
       if (m?.type !== 'backup-password:store' || typeof m.id !== 'string') return;
       void storeBackupPassword(m.secret).then((r) => {
         if (this.child !== child) return;
-        const reply = 'code' in r ? { type: 'backup-password:stored', id: m.id, ok: false, code: r.code } : { type: 'backup-password:stored', id: m.id, ok: true };
+        const reply = 'code' in r ? { type: 'backup-password:stored', id: m.id, ok: false, code: r.code } : { type: 'backup-password:stored', id: m.id, ok: true, changedAt: r.changedAt };
         try { child.postMessage(reply); } catch { /* backend gone */ }
       });
     });

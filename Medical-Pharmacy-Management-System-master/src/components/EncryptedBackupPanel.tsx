@@ -4,10 +4,14 @@
  *  - "Back up now" with progress, last verified backup and a stale warning (> 26 h)
  *  - backup history, restore of a listed backup or of a .btbackup file chosen by the user
  * Every action is checked again by the server (ADMIN, host computer only); this screen only explains the result.
+ * DATA-001: an UNCERTAIN password state (a save that could not be confirmed) pauses backups and is explained here.
+ * DATA-002: every restore request carries its own unguessable id; when it ends without a definite answer (timeout,
+ * connection lost), the screen asks the server for the outcome recorded under exactly that id (never by time) and
+ * states what data is in use only as the server recorded it.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle, Database, Eye, EyeOff, HardDriveDownload, History, Key, Lock, RefreshCw, RotateCcw, ShieldCheck, Upload } from 'lucide-react';
-import { api, ApiError, type BackupHistoryRow, type EncryptedBackupStatus } from '../lib/api';
+import { api, ApiError, newRestoreRequestId, type BackupHistoryRow, type EncryptedBackupStatus, type RestoreRecord, type RestoreResponse } from '../lib/api';
 
 const STAGE_LABELS: Record<string, string> = {
   prepare: 'Preparing', snapshot: 'Copying the database', inspect: 'Checking the copy', encrypt: 'Encrypting',
@@ -25,6 +29,24 @@ const KIND_LABELS: Record<string, string> = { manual: 'Manual', scheduled: 'Auto
 const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '-');
 const fmtBytes = (n: number | null | undefined) => (typeof n === 'number' ? (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`) : '-');
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError || e instanceof Error ? e.message || fallback : fallback);
+/** the request may or may not have reached the server (timeout, connection lost, desktop proxy without an answer) */
+const outcomeUnknown = (e: unknown) => e instanceof ApiError && (e.outcome === 'UNKNOWN' || [0, 502, 503, 504].includes(e.status));
+const RESTORE_DONE = 'Database restored successfully! All data and settings have been restored.';
+const HISTORY_PENDING_NOTE = 'The backup history could not be updated now; it is updated at the next start of the program.';
+/** what data is in use, exactly as the server recorded it (no claim when it is not established) */
+const dataStateText = (d: RestoreRecord['dataState']) => {
+  if (d === 'RESTORED') return 'the restored data is in use';
+  if (d === 'ROLLED_BACK') return 'your previous data was put back from the safety copy';
+  if (d === 'UNCHANGED') return 'your data was not changed';
+  return 'it is not known which data is in use: check your data and the backup history before continuing';
+};
+const restoreOutcomeText = (r: RestoreRecord) => {
+  if (r.state === 'SUCCEEDED') return 'completed successfully';
+  if (r.state === 'RESTORED_HISTORY_PENDING') return `completed; the restored data is in use. ${HISTORY_PENDING_NOTE}`;
+  if (r.state === 'RECEIVED' || r.state === 'RUNNING') return 'still running';
+  if (r.state === 'REFUSED') return `was not started (${r.code}); ${dataStateText(r.dataState)}`;
+  return `did not complete (${r.code}); ${dataStateText(r.dataState)}`;
+};
 const canRestoreRow = (r: BackupHistoryRow) => !!r.fileName && !r.deletedAt && (r.status === 'VERIFIED' || r.status === 'UNVERIFIED');
 
 type Msg = { type: 'success' | 'error'; text: string } | null;
@@ -122,6 +144,7 @@ export const EncryptedBackupPanel: React.FC = () => {
       await load();
     } catch (err) {
       setPwdMsg({ type: 'error', text: errText(err, 'The backup password could not be saved.') });
+      await load(); // the server decides the resulting state (e.g. UNCERTAIN when the save could not be confirmed)
     } finally {
       setSavingPwd(false);
     }
@@ -146,9 +169,37 @@ export const EncryptedBackupPanel: React.FC = () => {
     `RESTORE ${what}?\n\nAll current data (sales, stock, customers, users and settings) will be replaced by the data in this backup. ` +
     'A safety copy of the current database is kept first, and the restore is undone automatically if it fails.\n\nContinue?');
 
-  const afterRestore = (message: string) => {
-    setRestoreMsg({ type: 'success', text: `${message} Reloading...` });
-    setTimeout(() => window.location.reload(), 2000);
+  const afterRestore = (r: RestoreResponse) => {
+    setRestoreMsg({ type: 'success', text: `${r.message}${r.historyReconciled === false ? ` ${r.warning || HISTORY_PENDING_NOTE}` : ''} Reloading...` });
+    setTimeout(() => window.location.reload(), r.historyReconciled === false ? 6000 : 2000);
+  };
+
+  /** DATA-002: no definite answer: ask the server for the outcome recorded under this request's own id */
+  const resolveUnknownRestore = async (requestId: string) => {
+    setRestoreMsg({ type: 'error', text: 'No answer was received in time, so the result of the restore is not known yet. Checking with the server... Do not start another restore.' });
+    const deadline = Date.now() + 180_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      let r: RestoreRecord;
+      try {
+        r = await api.getRestoreOutcome(requestId);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          setRestoreMsg({ type: 'error', text: 'Your sign-in is no longer valid (the database may have been replaced). Sign in again, then check your data and the backup history before doing anything else.' });
+          return;
+        }
+        // 404 (not received, or the program restarted) or the backend is restarting: keep asking until the deadline
+        continue;
+      }
+      if (r.state === 'RECEIVED' || r.state === 'RUNNING') continue;
+      if (r.state === 'SUCCEEDED' || r.state === 'RESTORED_HISTORY_PENDING') {
+        afterRestore(r.state === 'SUCCEEDED' ? { message: RESTORE_DONE } : { message: RESTORE_DONE, historyReconciled: false, warning: HISTORY_PENDING_NOTE });
+        return;
+      }
+      setRestoreMsg({ type: 'error', text: `The restore ${restoreOutcomeText(r)}. Check the backup history before trying again.` });
+      return;
+    }
+    setRestoreMsg({ type: 'error', text: 'The result of the restore could not be determined. Do NOT restore again yet. If the program restarted, it finishes or undoes an interrupted restore automatically: sign in again, then check your data and the backup history.' });
   };
 
   const restoreListed = async (row: BackupHistoryRow) => {
@@ -156,12 +207,14 @@ export const EncryptedBackupPanel: React.FC = () => {
     if (!rowPassword) { setRestoreMsg({ type: 'error', text: 'Enter the password this backup was made with.' }); return; }
     if (!confirmRestore(`the backup of ${fmtDate(row.finishedAt)}`)) return;
     setRestoring(true);
+    const requestId = newRestoreRequestId();
     try {
-      const r = await api.restoreListedBackup(row.fileName!, rowPassword);
+      const r = await api.restoreListedBackup(row.fileName!, rowPassword, requestId);
       setRowPassword(''); setRestoreRow(null);
-      afterRestore(r.message);
+      afterRestore(r);
     } catch (err) {
-      setRestoreMsg({ type: 'error', text: errText(err, 'The restore failed. Your data is unchanged.') });
+      if (outcomeUnknown(err)) { setRowPassword(''); setRestoreRow(null); await resolveUnknownRestore(requestId); }
+      else setRestoreMsg({ type: 'error', text: errText(err, 'The restore failed. Your data is unchanged.') });
     } finally {
       setRestoring(false);
     }
@@ -174,14 +227,16 @@ export const EncryptedBackupPanel: React.FC = () => {
     if (status && uploadFile.size > status.restoreMaxFileBytes) { setRestoreMsg({ type: 'error', text: 'This backup file is larger than the supported size for a restore. Your data is unchanged.' }); return; }
     if (!confirmRestore(`the file "${uploadFile.name}"`)) return;
     setRestoring(true);
+    const requestId = newRestoreRequestId();
     try {
       const bytes = await uploadFile.arrayBuffer();
-      const r = await api.restoreUploadedBackup(bytes, uploadPassword);
+      const r = await api.restoreUploadedBackup(bytes, uploadPassword, requestId);
       setUploadPassword(''); setUploadFile(null);
       if (fileInput.current) fileInput.current.value = '';
-      afterRestore(r.message);
+      afterRestore(r);
     } catch (err) {
-      setRestoreMsg({ type: 'error', text: errText(err, 'The restore failed. Your data is unchanged.') });
+      if (outcomeUnknown(err)) { setUploadPassword(''); await resolveUnknownRestore(requestId); }
+      else setRestoreMsg({ type: 'error', text: errText(err, 'The restore failed. Your data is unchanged.') });
     } finally {
       setRestoring(false);
     }
@@ -225,7 +280,9 @@ export const EncryptedBackupPanel: React.FC = () => {
         {pwdState !== 'SET' && (
           <Notice msg={{ type: 'error', text: pwdState === 'UNREADABLE'
             ? 'The saved backup password cannot be read on this computer or Windows account. Set the backup password again below before making a backup. Older backups still need the password they were made with.'
-            : 'Set a backup password below before making the first backup.' }} />
+            : pwdState === 'UNCERTAIN'
+              ? 'Backups are paused: saving the new backup password could not be confirmed, so it is not known which password is stored. Wait a moment and reload this screen, or set the backup password again below.'
+              : 'Set a backup password below before making the first backup.' }} />
         )}
 
         <button
@@ -257,7 +314,8 @@ export const EncryptedBackupPanel: React.FC = () => {
           <div>Every backup is encrypted with it. It <strong>cannot be recovered</strong>: without it, a backup cannot be restored on a new or repaired computer.</div>
         </div>
         <div className="text-xs text-slate-300">
-          Status: <strong>{pwdState === 'SET' ? 'set' : pwdState === 'UNREADABLE' ? 'cannot be read on this computer' : 'not set'}</strong>
+          Status: <strong>{pwdState === 'SET' ? 'set' : pwdState === 'UNREADABLE' ? 'cannot be read on this computer' : pwdState === 'UNCERTAIN' ? 'not confirmed (backups paused)' : 'not set'}</strong>
+          {status.password.changedAt && <span className="text-slate-400"> · last changed {fmtDate(status.password.changedAt)}</span>}
           {!status.password.persistent && <span className="text-amber-300"> (development mode: kept in memory only until the server stops)</span>}
           {status.password.persistent && !status.password.storageAvailable && <span className="text-rose-300"> - secure storage (Windows data protection) is not available, so a password cannot be saved on this computer.</span>}
         </div>
@@ -312,6 +370,11 @@ export const EncryptedBackupPanel: React.FC = () => {
       <div className={card}>
         {header(<History className="w-4 h-4 text-emerald-400" />, 'Backup History & Restore')}
         <Notice msg={restoreMsg} />
+        {status.recentRestores.length > 0 && (
+          <div className="text-xs text-slate-400">
+            Last restore (since the program started): {fmtDate(status.recentRestores[0].receivedAt)} - {restoreOutcomeText(status.recentRestores[0])}
+          </div>
+        )}
         {status.history.length === 0 ? (
           <p className="text-xs text-slate-400">No backups yet.</p>
         ) : (

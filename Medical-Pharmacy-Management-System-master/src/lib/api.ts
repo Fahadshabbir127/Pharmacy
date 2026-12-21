@@ -35,7 +35,30 @@ export interface SaleQuote {
 }
 
 /** Module 9 Group A: encrypted backup status (GET /api/backup/status). The password itself is never returned. */
-export interface BackupPasswordStatus { state: 'NOT_SET' | 'SET' | 'UNREADABLE'; persistent: boolean; storageAvailable: boolean }
+export interface BackupPasswordStatus { state: 'NOT_SET' | 'SET' | 'UNREADABLE' | 'UNCERTAIN'; persistent: boolean; storageAvailable: boolean; changedAt: string | null }
+/** the last whole-database restore started by the running server (DATA-002) */
+/** the recorded outcome of one restore request (DATA-002; server/backup/restoreOutcomes.ts) */
+export interface RestoreRecord {
+  state: 'RECEIVED' | 'RUNNING' | 'SUCCEEDED' | 'RESTORED_HISTORY_PENDING' | 'REFUSED' | 'FAILED';
+  receivedAt: string; finishedAt: string | null; code: string | null;
+  /** what data is in use after the request (null while it is still running) */
+  dataState: 'RESTORED' | 'UNCHANGED' | 'ROLLED_BACK' | 'UNKNOWN' | null;
+}
+/** the answer of a restore request that completed the swap */
+export interface RestoreResponse { message: string; historyReconciled?: false; warning?: string }
+
+/** A new unguessable id for one restore request (UUID v4, 122 random bits). */
+export function newRestoreRequestId(): string {
+  const c = typeof crypto !== 'undefined' ? crypto : undefined;
+  if (!c) throw new Error('Secure random numbers are not available in this window.');
+  // older engines lack randomUUID (the DOM types declare it always present, so check at run time without narrowing)
+  if (typeof (c as { randomUUID?: unknown }).randomUUID === 'function') return c.randomUUID();
+  const b = c.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 export interface BackupJobStatus {
   state: 'IDLE' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
   startedAt: string | null; finishedAt: string | null;
@@ -51,6 +74,8 @@ export interface BackupHistoryRow {
 export interface EncryptedBackupStatus {
   password: BackupPasswordStatus;
   job: BackupJobStatus;
+  /** the most recent restore requests, newest first (no ids) */
+  recentRestores: RestoreRecord[];
   busy: boolean;
   lastVerified: { finishedAt: string; kind: string } | null;
   stale: boolean;
@@ -568,18 +593,21 @@ export const api = {
     }),
   runManualBackup: () =>
     request<{ started: boolean; job: BackupJobStatus }>('/backup/run', { method: 'POST', body: '{}' }),
-  restoreListedBackup: (fileName: string, password: string) =>
-    request<{ message: string }>('/backup/restore', {
+  // requestId: from newRestoreRequestId(); lets the window ask for this request's own outcome if no answer arrives
+  restoreListedBackup: (fileName: string, password: string, requestId: string) =>
+    request<RestoreResponse>('/backup/restore', {
       method: 'POST',
+      headers: { 'X-Restore-Request-Id': requestId },
       body: JSON.stringify({ fileName, password }),
     }),
-  restoreUploadedBackup: (file: ArrayBuffer, password: string) =>
-    request<{ message: string }>('/backup/restore-upload', {
+  restoreUploadedBackup: (file: ArrayBuffer, password: string, requestId: string) =>
+    request<RestoreResponse>('/backup/restore-upload', {
       method: 'POST',
       // the password goes in a header (base64 of UTF-8), never in the URL; the body is the raw file
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Backup-Password': utf8ToBase64(password) },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Backup-Password': utf8ToBase64(password), 'X-Restore-Request-Id': requestId },
       body: file,
     }),
+  getRestoreOutcome: (requestId: string) => request<RestoreRecord>(`/backup/restore-status/${encodeURIComponent(requestId)}`),
 
   // Customer Portal (Restricted view)
   getCustomerPortalData: () =>

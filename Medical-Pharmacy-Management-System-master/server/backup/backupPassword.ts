@@ -14,11 +14,17 @@
  *   - changing an existing password requires the current one, so it is never changed silently. Backups made before a
  *     change keep needing the password they were made with;
  *   - when the stored copy exists but cannot be decrypted (for example another Windows account), the state is
- *     UNREADABLE: no backup can run until an administrator sets a password again (with the same acknowledgement).
+ *     UNREADABLE: no backup can run until an administrator sets a password again (with the same acknowledgement);
+ *   - DATA-001: when the save of a new password cannot be confirmed (the main process did not answer in time), it is
+ *     NOT known whether the old or the new password is stored. The state becomes UNCERTAIN: no backup runs (so no backup
+ *     is made with a password the stored setting may not match) until either the late answer arrives (the state then
+ *     follows it exactly: SET with the new password if it was saved, SET with the previous one if not) or an
+ *     administrator sets the password again. `changedAt` (when the stored password was last written) is shown so the
+ *     administrator can see which save is in effect.
  */
 import crypto from 'node:crypto';
 
-export type BackupPasswordState = 'NOT_SET' | 'SET' | 'UNREADABLE';
+export type BackupPasswordState = 'NOT_SET' | 'SET' | 'UNREADABLE' | 'UNCERTAIN';
 
 export interface BackupPasswordStatus {
   state: BackupPasswordState;
@@ -26,14 +32,23 @@ export interface BackupPasswordStatus {
   persistent: boolean;
   /** false: the encrypted storage (DPAPI) is not available, so a password cannot be saved on this computer */
   storageAvailable: boolean;
+  /** when the stored password was last written (ISO time), if known */
+  changedAt: string | null;
 }
+
+/** called by a vault when the answer to a save that already timed out arrives after all */
+export type LateStoreResult = (r: { ok: true; changedAt: string | null } | { ok: false }) => void;
 
 export interface BackupPasswordVault {
   readonly persistent: boolean;
   /** the state when the server starts (the secret only when state is SET) */
-  initial(): { state: BackupPasswordState; secret?: string; storageAvailable: boolean };
-  /** store the secret durably; throws BackupPasswordError('STORAGE_UNAVAILABLE' | 'STORAGE_FAILED') */
-  store(secret: string): Promise<void>;
+  initial(): { state: 'NOT_SET' | 'SET' | 'UNREADABLE'; secret?: string; storageAvailable: boolean; changedAt?: string | null };
+  /**
+   * Store the secret durably and resolve with the time it was written. Throws BackupPasswordError:
+   * STORAGE_UNAVAILABLE / STORAGE_FAILED (definitely not stored) or STORAGE_UNCONFIRMED (no answer in time: maybe
+   * stored); for STORAGE_UNCONFIRMED, `onLate` receives the real answer if it still arrives.
+   */
+  store(secret: string, onLate?: LateStoreResult): Promise<{ changedAt: string | null }>;
 }
 
 export type BackupPasswordErrorCode =
@@ -44,6 +59,7 @@ export type BackupPasswordErrorCode =
   | 'ACKNOWLEDGEMENT_REQUIRED'
   | 'STORAGE_UNAVAILABLE'
   | 'STORAGE_FAILED'
+  | 'STORAGE_UNCONFIRMED'
   | 'BUSY';
 
 const MESSAGES: Record<BackupPasswordErrorCode, string> = {
@@ -54,12 +70,13 @@ const MESSAGES: Record<BackupPasswordErrorCode, string> = {
   ACKNOWLEDGEMENT_REQUIRED: 'Confirm that you have written the password down: it cannot be recovered.',
   STORAGE_UNAVAILABLE: 'This computer cannot store the backup password securely (Windows data protection is not available for this account). The password was not saved.',
   STORAGE_FAILED: 'The backup password could not be saved. The previous setting is unchanged.',
+  STORAGE_UNCONFIRMED: 'It could not be confirmed whether the new backup password was saved. Backups are paused until this is settled: wait a moment and reload, or set the backup password again.',
   BUSY: 'The backup password is being saved. Try again in a moment.',
 };
 
 export const BACKUP_PASSWORD_STATUS: Record<BackupPasswordErrorCode, number> = {
   PASSWORD_WEAK: 400, PASSWORD_MISMATCH: 400, CURRENT_PASSWORD_REQUIRED: 400, CURRENT_PASSWORD_WRONG: 403,
-  ACKNOWLEDGEMENT_REQUIRED: 400, STORAGE_UNAVAILABLE: 503, STORAGE_FAILED: 500, BUSY: 409,
+  ACKNOWLEDGEMENT_REQUIRED: 400, STORAGE_UNAVAILABLE: 503, STORAGE_FAILED: 500, STORAGE_UNCONFIRMED: 503, BUSY: 409,
 };
 
 export class BackupPasswordError extends Error {
@@ -98,12 +115,25 @@ export interface SetBackupPasswordInput {
 export class BackupPasswordManager {
   private state: BackupPasswordState;
   private secret: string | null;
+  private changedAt: string | null;
   private readonly storageAvailable: boolean;
   private saving = false;
+  /** increases with every save attempt: a late answer only counts for the attempt that is still the latest */
+  private generation = 0;
 
-  constructor(private readonly vault: BackupPasswordVault) {
+  /**
+   * @param onLateSettled called once when a save that ended UNCERTAIN is settled by its late answer (STORED or FAILED),
+   *   with the `context` given to that set() call (e.g. who started the save, for the audit log). Never receives the
+   *   password. Not called for a superseded save (the generation guard ignores its answer).
+   */
+  constructor(
+    private readonly vault: BackupPasswordVault,
+    private readonly log: (line: string) => void = () => undefined,
+    private readonly onLateSettled: (outcome: 'STORED' | 'FAILED', context: unknown) => void = () => undefined,
+  ) {
     const i = vault.initial();
     this.storageAvailable = i.storageAvailable;
+    this.changedAt = typeof i.changedAt === 'string' ? i.changedAt : null;
     if (i.state === 'SET' && typeof i.secret === 'string' && i.secret.length > 0) {
       this.state = 'SET';
       this.secret = i.secret;
@@ -114,16 +144,19 @@ export class BackupPasswordManager {
   }
 
   status(): BackupPasswordStatus {
-    return { state: this.state, persistent: this.vault.persistent, storageAvailable: this.storageAvailable };
+    return { state: this.state, persistent: this.vault.persistent, storageAvailable: this.storageAvailable, changedAt: this.changedAt };
   }
 
-  /** the password for a new backup, or null when none is set (never exposed through an API) */
+  /** the password for a new backup, or null when none is set or the stored setting is uncertain (never via an API) */
   current(): string | null {
     return this.state === 'SET' ? this.secret : null;
   }
 
-  /** Set (first time / after UNREADABLE) or change (needs the current password) the backup password. */
-  async set(input: SetBackupPasswordInput): Promise<{ changed: boolean }> {
+  /**
+   * Set (first time / after UNREADABLE / after UNCERTAIN) or change (needs the current password) the backup password.
+   * After UNCERTAIN no current password can be required: it is not known which password is stored.
+   */
+  async set(input: SetBackupPasswordInput, context?: unknown): Promise<{ changed: boolean }> {
     if (this.saving) throw new BackupPasswordError('BUSY');
     if (input.acknowledged !== true) throw new BackupPasswordError('ACKNOWLEDGEMENT_REQUIRED');
     if (!isAcceptableBackupPassword(input.newPassword)) throw new BackupPasswordError('PASSWORD_WEAK');
@@ -134,18 +167,52 @@ export class BackupPasswordManager {
       if (!sameSecret(input.currentPassword, this.secret!)) throw new BackupPasswordError('CURRENT_PASSWORD_WRONG');
     }
     if (this.vault.persistent && !this.storageAvailable) throw new BackupPasswordError('STORAGE_UNAVAILABLE');
+    const newSecret = input.newPassword;
+    const before = { state: this.state, secret: this.secret, changedAt: this.changedAt };
+    const generation = ++this.generation;
     this.saving = true;
     try {
+      let saved: { changedAt: string | null } | undefined;
       try {
-        await this.vault.store(input.newPassword);
+        saved = await this.vault.store(newSecret, (late) => this.settleLate(generation, newSecret, before, late, context));
       } catch (e) {
-        throw e instanceof BackupPasswordError ? e : new BackupPasswordError('STORAGE_FAILED');
+        const err = e instanceof BackupPasswordError ? e : new BackupPasswordError('STORAGE_FAILED');
+        if (err.code === 'STORAGE_UNCONFIRMED') {
+          // maybe stored, maybe not: never keep using either password silently
+          this.state = 'UNCERTAIN';
+          this.secret = null;
+        }
+        throw err;
       }
-      this.secret = input.newPassword;
+      this.secret = newSecret;
       this.state = 'SET';
+      this.changedAt = saved?.changedAt ?? new Date().toISOString();
       return { changed: changing };
     } finally {
       this.saving = false;
+    }
+  }
+
+  /** the answer to a save that timed out: follow it exactly, unless a newer save has been started since */
+  private settleLate(generation: number, newSecret: string, before: { state: BackupPasswordState; secret: string | null; changedAt: string | null }, late: Parameters<LateStoreResult>[0], context: unknown): void {
+    if (generation !== this.generation || this.state !== 'UNCERTAIN') return;
+    this.settleLateState(newSecret, before, late);
+    try { this.onLateSettled(late.ok ? 'STORED' : 'FAILED', context); } catch { /* reporting must never change the state */ }
+  }
+
+  private settleLateState(newSecret: string, before: { state: BackupPasswordState; secret: string | null; changedAt: string | null }, late: Parameters<LateStoreResult>[0]): void {
+    if (late.ok) {
+      this.state = 'SET';
+      this.secret = newSecret;
+      this.changedAt = late.changedAt ?? new Date().toISOString();
+      this.log('[BACKUP-PASSWORD] the delayed save was confirmed; the new backup password is in effect');
+    } else {
+      // nothing new was stored: the setting from before this save is in effect again (if that itself was UNCERTAIN,
+      // it stays UNCERTAIN: still nobody knows which password is stored)
+      this.state = before.state;
+      this.secret = before.secret;
+      this.changedAt = before.changedAt;
+      this.log('[BACKUP-PASSWORD] the delayed save failed; the previous backup password setting is in effect');
     }
   }
 }
@@ -154,8 +221,8 @@ export class BackupPasswordManager {
 export function memoryBackupPasswordVault(): BackupPasswordVault {
   return {
     persistent: false,
-    initial: () => ({ state: 'NOT_SET', storageAvailable: true }),
-    store: async () => undefined,
+    initial: () => ({ state: 'NOT_SET', storageAvailable: true, changedAt: null }),
+    store: async () => ({ changedAt: new Date().toISOString() }),
   };
 }
 
@@ -164,6 +231,7 @@ export interface StartupBackupPassword {
   state: 'NOT_SET' | 'SET' | 'UNREADABLE';
   secret?: string;
   storageAvailable: boolean;
+  changedAt?: string | null;
 }
 
 interface MessagePort {
@@ -172,38 +240,63 @@ interface MessagePort {
 }
 
 export const BACKUP_PASSWORD_STORE_TIMEOUT_MS = 20_000;
+/** how long an answer to a timed-out save is still accepted (afterwards the state stays UNCERTAIN until set again) */
+export const BACKUP_PASSWORD_LATE_ANSWER_MS = 10 * 60_000;
+
+const isoOrNull = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) ? v : null);
 
 /**
  * Vault of the desktop app: the main process encrypts and stores the password. Request/response over the
  * utilityProcess parentPort: { type: 'backup-password:store', id, secret } -> { type: 'backup-password:stored', id,
- * ok, code? }. A missing or malformed startup field means "not set, storage unavailable" (fail closed).
+ * ok, code?, changedAt? }. A missing or malformed startup field means "not set, storage unavailable" (fail closed).
+ * No answer within `timeoutMs` -> STORAGE_UNCONFIRMED; an answer that still arrives within `lateMs` is passed to the
+ * caller's `onLate`.
  */
-export function parentPortBackupPasswordVault(port: MessagePort, startup: unknown, timeoutMs = BACKUP_PASSWORD_STORE_TIMEOUT_MS): BackupPasswordVault {
+export function parentPortBackupPasswordVault(port: MessagePort, startup: unknown, timeoutMs = BACKUP_PASSWORD_STORE_TIMEOUT_MS, lateMs = BACKUP_PASSWORD_LATE_ANSWER_MS): BackupPasswordVault {
   const s = startup as Partial<StartupBackupPassword> | null | undefined;
   const storageAvailable = s?.storageAvailable === true;
-  const state: BackupPasswordState = s?.state === 'SET' && typeof s.secret === 'string' && s.secret.length > 0 ? 'SET' : s?.state === 'UNREADABLE' ? 'UNREADABLE' : 'NOT_SET';
+  const state: 'NOT_SET' | 'SET' | 'UNREADABLE' = s?.state === 'SET' && typeof s.secret === 'string' && s.secret.length > 0 ? 'SET' : s?.state === 'UNREADABLE' ? 'UNREADABLE' : 'NOT_SET';
   const initialSecret = state === 'SET' ? s!.secret : undefined;
-  const waiting = new Map<string, { resolve: () => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
+  const initialChangedAt = state === 'NOT_SET' ? null : isoOrNull(s?.changedAt);
+  type Waiting = { resolve: (r: { changedAt: string | null }) => void; reject: (e: unknown) => void; timer: ReturnType<typeof setTimeout> };
+  const waiting = new Map<string, Waiting>();
+  const late = new Map<string, { onLate?: LateStoreResult; timer: ReturnType<typeof setTimeout> }>();
   port.on('message', (e: any) => {
     const m = e?.data ?? e;
     if (!m || m.type !== 'backup-password:stored' || typeof m.id !== 'string') return;
     const w = waiting.get(m.id);
-    if (!w) return;
-    waiting.delete(m.id);
-    clearTimeout(w.timer);
-    if (m.ok === true) w.resolve();
-    else w.reject(new BackupPasswordError(m.code === 'STORAGE_UNAVAILABLE' ? 'STORAGE_UNAVAILABLE' : 'STORAGE_FAILED'));
+    if (w) {
+      waiting.delete(m.id);
+      clearTimeout(w.timer);
+      if (m.ok === true) w.resolve({ changedAt: isoOrNull(m.changedAt) });
+      else w.reject(new BackupPasswordError(m.code === 'STORAGE_UNAVAILABLE' ? 'STORAGE_UNAVAILABLE' : 'STORAGE_FAILED'));
+      return;
+    }
+    const l = late.get(m.id);
+    if (l) {
+      late.delete(m.id);
+      clearTimeout(l.timer);
+      l.onLate?.(m.ok === true ? { ok: true, changedAt: isoOrNull(m.changedAt) } : { ok: false });
+    }
   });
   return {
     persistent: true,
-    initial: () => ({ state, secret: initialSecret, storageAvailable }),
-    store: (secret: string) => new Promise<void>((resolve, reject) => {
+    initial: () => ({ state, secret: initialSecret, storageAvailable, changedAt: initialChangedAt }),
+    store: (secret: string, onLate?: LateStoreResult) => new Promise<{ changedAt: string | null }>((resolve, reject) => {
       const id = crypto.randomUUID();
-      const timer = setTimeout(() => { waiting.delete(id); reject(new BackupPasswordError('STORAGE_FAILED')); }, timeoutMs);
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        // keep listening for a late answer for a while, so the real outcome can still settle the state
+        const lt = setTimeout(() => late.delete(id), lateMs);
+        (lt as { unref?: () => void }).unref?.();
+        late.set(id, { onLate, timer: lt });
+        reject(new BackupPasswordError('STORAGE_UNCONFIRMED'));
+      }, timeoutMs);
       waiting.set(id, { resolve, reject, timer });
       try {
         port.postMessage({ type: 'backup-password:store', id, secret });
       } catch {
+        // the message was never sent: definitely not stored
         waiting.delete(id);
         clearTimeout(timer);
         reject(new BackupPasswordError('STORAGE_FAILED'));

@@ -20,7 +20,20 @@ export function isEventStream(method: string, pathname: string): boolean {
   return method.toUpperCase() === 'GET' && pathname === '/api/events';
 }
 
+/**
+ * Module 9 (DATA-002): a whole-database restore sends no bytes until it has decrypted, checked, copied and swapped
+ * the database, which on a large database or a slow disk can take minutes. Its request gets a long idle timeout so
+ * the window receives the real result instead of a "not responding" answer while the restore is still running.
+ */
+export const RESTORE_PROXY_IDLE_TIMEOUT_MS = 15 * 60_000;
+const RESTORE_PATHS = new Set(['/api/backup/restore', '/api/backup/restore-upload', '/api/backup/import']);
+
+export function isRestoreRequest(method: string, pathname: string): boolean {
+  return method.toUpperCase() === 'POST' && RESTORE_PATHS.has(pathname);
+}
+
 /** Idle timeout for a request the window sends through the proxy. */
 export function proxyIdleTimeoutMs(method: string, pathname: string): number {
-  return isEventStream(method, pathname) ? EVENT_STREAM_IDLE_TIMEOUT_MS : API_PROXY_IDLE_TIMEOUT_MS;
+  if (isEventStream(method, pathname)) return EVENT_STREAM_IDLE_TIMEOUT_MS;
+  return isRestoreRequest(method, pathname) ? RESTORE_PROXY_IDLE_TIMEOUT_MS : API_PROXY_IDLE_TIMEOUT_MS;
 }
