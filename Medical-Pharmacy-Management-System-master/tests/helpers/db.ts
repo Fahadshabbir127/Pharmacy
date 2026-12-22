@@ -49,8 +49,8 @@ export function foreignKeyViolations(db: Db): any[] {
 export async function editDbFile(file: string, fn: (db: Db) => void): Promise<void> {
   const os = await import('node:os');
   const path = await import('node:path');
-  const real = fs.realpathSync(file);
-  if (!real.startsWith(fs.realpathSync(os.tmpdir()) + path.sep)) {
+  const real = fs.realpathSync.native(file);
+  if (!real.startsWith(fs.realpathSync.native(os.tmpdir()) + path.sep)) {
     throw new Error(`editDbFile refuses to modify a file outside the temp dir: ${real}`);
   }
   const db = new Database(file, { fileMustExist: true });

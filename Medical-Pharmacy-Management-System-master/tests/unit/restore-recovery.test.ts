@@ -39,7 +39,7 @@ const setAppId = (file: string, v: number) => { const d = new Database(file); d.
 const cats = (file: string) => { const d = new Database(file, { readonly: true }); try { return (d.prepare('SELECT name FROM categories').all() as any[]).map((r) => r.name); } finally { d.close(); } };
 
 beforeEach(async () => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-recover-')));
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-recover-')));
   const data = path.join(root, 'data');
   fs.mkdirSync(data);
   p = restorePaths(data, path.join(data, 'pharmacy.sqlite'));

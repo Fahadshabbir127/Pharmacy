@@ -41,7 +41,7 @@ async function makeDb(file: string, category: string, appId = 0): Promise<Buffer
 const categories = (db: DbAdapter) => db.all<{ name: string }>('SELECT name FROM categories ORDER BY name').map((r) => r.name);
 
 beforeEach(async () => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-swap-')));
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-swap-')));
   const data = path.join(root, 'data');
   fs.mkdirSync(data);
   p = restorePaths(data, path.join(data, 'pharmacy.sqlite'));

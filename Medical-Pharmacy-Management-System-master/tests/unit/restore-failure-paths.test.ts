@@ -42,7 +42,7 @@ const rows = (db: DbAdapter, types: string[]) => db.get<{ n: number }>(`SELECT C
 const ROLLBACK_TYPES = ['RESTORE_ROLLED_BACK_AT_STARTUP', 'RESTORE_ROLLED_BACK_AFTER_OPEN_FAILURE'];
 
 beforeEach(async () => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-fixpaths-')));
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-fixpaths-')));
   const data = path.join(root, 'data');
   fs.mkdirSync(data);
   p = restorePaths(data, path.join(data, 'pharmacy.sqlite'));
