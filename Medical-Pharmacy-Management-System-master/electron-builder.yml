@@ -36,7 +36,6 @@ win:
     - target: portable
       arch: [x64]
   # icon: build-resources/icon.ico     # OWNER: no icon exists yet; the default Electron icon is used until one is added
-  artifactName: "BrainTech-Pharmacy-AI-${version}-${arch}-${target}.${ext}"
   # Code signing is not configured (Phase 11 later): set CSC_LINK / CSC_KEY_PASSWORD as CI secrets when a certificate exists.
   signAndEditExecutable: true
 
@@ -48,6 +47,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: BrainTech Pharmacy AI
+  artifactName: "BrainTech-Pharmacy-AI-${version}-${arch}-setup.${ext}"
   # Never delete the pharmacy data on uninstall: the data folder is outside the install folder and is not touched.
   deleteAppDataOnUninstall: false
 
