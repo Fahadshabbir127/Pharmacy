@@ -43,7 +43,8 @@ export interface RunningServer {
 }
 
 export function makeTempDir(prefix = 'pharmacy-test-'): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  // the canonical path (Windows may give the temporary folder as an 8.3 short name, which the backup code refuses)
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 function portInUse(port: number): Promise<boolean> {

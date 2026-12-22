@@ -20,7 +20,8 @@ const ELECTRON = require_(path.join(ROOT, 'node_modules', 'electron')) as unknow
 export interface Instance { app: ElectronApplication; win: Page; dataRoot: string; downloads: string; logs: string[] }
 
 export function tempRoot(name: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `bt-e2e-${name}-`));
+  // the canonical path (Windows may give the temporary folder as an 8.3 short name, which the backup code refuses)
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `bt-e2e-${name}-`)));
 }
 
 export async function launch(base: string, extraEnv: Record<string, string> = {}): Promise<Instance> {

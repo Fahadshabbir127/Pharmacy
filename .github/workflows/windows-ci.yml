@@ -40,41 +40,6 @@ jobs:
       - name: Install dependencies (lockfile only)
         run: npm ci
 
-      # DIAGNOSTIC ONLY (temporary): why the private backup folder check fails on this runner. Prints the temporary
-      # folder, its canonical path, the runner account and elevation, and the access list read back by the program's
-      # own reader after the program's own tightening. Changes no product code or test; never fails the job.
-      - name: Diagnose private-folder check (temporary)
-        continue-on-error: true
-        run: |
-          $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-          $admin = ([System.Security.Principal.WindowsPrincipal]$id).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
-          "account: $($id.Name)  user SID: $($id.User.Value)  token owner SID: $($id.Owner.Value)"
-          "elevated (Administrators role active): $admin  built-in administrator (RID 500): $($id.User.Value.EndsWith('-500'))"
-          $diag = Join-Path $env:RUNNER_TEMP 'bt-diag.mts'
-          @'
-          import fs from 'node:fs';
-          import os from 'node:os';
-          import path from 'node:path';
-          import { pathToFileURL } from 'node:url';
-          const pd = await import(pathToFileURL(path.join(process.cwd(), 'server', 'backup', 'privateDir.ts')).href);
-          const tmp = os.tmpdir();
-          const real = fs.realpathSync.native(tmp);
-          console.log(`temporary folder: ${tmp}`);
-          console.log(`canonical path:   ${real}  (same: ${tmp === real})`);
-          for (const [label, base] of [['given', tmp], ['canonical', real]]) {
-            const dir = path.join(fs.mkdtempSync(path.join(base, 'bt-diag-')), 'private');
-            let ensure = 'ok';
-            try { await pd.ensurePrivateDir(dir); } catch (e) { ensure = `${e?.code ?? 'error'} stage=${e?.stage ?? '-'}`; }
-            console.log(`[${label}] ensurePrivateDir: ${ensure}`);
-            try {
-              const r = JSON.parse(await pd.defaultAclRunner('read', dir));
-              console.log(`[${label}] read-back: ${JSON.stringify(r)}`);
-              console.log(`[${label}] isExpectedSddl: ${pd.isExpectedSddl(r.sddl, r.user)}  owner ok: ${r.owner === r.user || r.owner === r.tokenOwner}`);
-            } catch (e) { console.log(`[${label}] read-back failed: ${e?.code ?? 'error'}`); }
-          }
-          '@ | Set-Content -Path $diag -Encoding utf8
-          npx tsx $diag
-
       - name: Lint
         run: npm run lint
 
