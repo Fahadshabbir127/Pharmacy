@@ -35,7 +35,8 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
-  # icon: build-resources/icon.ico     # OWNER: no icon exists yet; the default Electron icon is used until one is added
+  # BrainPharmX logo (source: build-resources/icon-source.png): the executable, taskbar, Start menu and desktop shortcuts
+  icon: build-resources/icon.ico
   # Code signing is not configured (Phase 11 later): set CSC_LINK / CSC_KEY_PASSWORD as CI secrets when a certificate exists.
   signAndEditExecutable: true
 
@@ -47,6 +48,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: BrainPharmX
+  installerIcon: build-resources/icon.ico
+  uninstallerIcon: build-resources/icon.ico
   artifactName: "BrainPharmX-${version}-${arch}-setup.${ext}"
   # Never delete the pharmacy data on uninstall: the data folder is outside the install folder and is not touched.
   deleteAppDataOnUninstall: false

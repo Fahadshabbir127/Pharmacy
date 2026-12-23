@@ -30,8 +30,9 @@ never publishes a release.
 ## Owner decisions before the first run
 1. **`appId`: decided.** `com.braintech.pharmacyai` (approved 2026-12-21) is the Windows identity of the installed
    app; it must not change after the first release.
-2. **Icon:** add `build-resources/icon.ico` (256×256) and enable the `icon` line; until then the default Electron icon
-   is used.
+2. **Icon: done.** The BrainPharmX logo is in `build-resources/` (`icon-source.png` cropped from the supplied image,
+   `icon.ico` with 16–256 px, `icon.png` 512 px) and is used for the executable, installer, uninstaller and shortcuts;
+   `electron/ui/icon.png` is the window icon and setup-wizard logo, `public/brainpharmx-logo.png` the login logo.
 3. **Code signing:** without a certificate Windows SmartScreen warns on first start. Signing needs a certificate and the
    CI secrets `CSC_LINK` and `CSC_KEY_PASSWORD`.
 4. **Push and Actions:** the workflow runs only after the code is on GitHub with Actions enabled (needs your approval).

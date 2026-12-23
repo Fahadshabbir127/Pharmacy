@@ -2,7 +2,7 @@ import { PRODUCT_NAME } from '../lib/branding';
 import React, { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { User } from '../types';
-import { Pill, Shield, KeyRound, User as UserIcon, RefreshCw, Eye, EyeOff, Mail, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Shield, KeyRound, User as UserIcon, RefreshCw, Eye, EyeOff, Mail, CheckCircle2, ArrowRight } from 'lucide-react';
 
 interface LoginModalProps {
   onLoginSuccess: (user: User) => void;
@@ -87,8 +87,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
         <div className="absolute -bottom-24 -left-24 w-48 h-48 bg-teal-600/20 rounded-full blur-3xl pointer-events-none"></div>
 
         <div className="text-center space-y-3 mb-6 relative z-10">
-          <div className="mx-auto w-14 h-14 bg-gradient-to-br from-emerald-500 to-teal-700 rounded-2xl flex items-center justify-center shadow-lg transform rotate-3">
-            <Pill className="w-7 h-7 text-white -rotate-3" />
+          <div className="mx-auto w-14 h-14 bg-white rounded-2xl flex items-center justify-center shadow-lg overflow-hidden">
+            <img src="/brainpharmx-logo.png" alt="BrainPharmX logo" className="w-full h-full object-contain" />
           </div>
           <div>
             <h2 className="text-2xl font-black text-white tracking-tight">{storeName || PRODUCT_NAME}</h2>
