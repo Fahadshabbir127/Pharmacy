@@ -65,6 +65,21 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
   const shortcutFullCash = (total: number) => { setPaymentMethod('CASH'); setPayRows([newRow('CASH', total)]); };
   const shortcutPartial = (total: number) => { setPaymentMethod('PARTIAL'); setPayRows([newRow('CASH', Math.round(total / 2))]); };
   const shortcutUdhar = () => { setPaymentMethod('UDHAR'); setPayRows([]); };
+  // the customer choice of the POS screen and of the payment window: one state (selectedCustomer), one list
+  const chooseCustomer = (value: string) => {
+    const id = Number(value);
+    setSelectedCustomer(customers.find(c => c.id === id) || null);
+  };
+  const renderCustomerOptions = () => (
+    <>
+      <option value="">Walk-in Cash Customer (نقد گاہک)</option>
+      {customers.map(c => (
+        <option key={c.id} value={c.id}>
+          {c.name} ({c.phone}) - Udhar: Rs. {c.current_balance}
+        </option>
+      ))}
+    </>
+  );
   const [submittingSale, setSubmittingSale] = useState<boolean>(false);
 
   // New Customer Quick Modal
@@ -644,7 +659,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
     const change = Math.round((cash - cashApplied) * 100) / 100;
     const paid = Math.round((nonCash + cashApplied) * 100) / 100;
     const remaining = Math.max(0, Math.round((total - paid) * 100) / 100);
-    if (remaining > 0.004 && !selectedCustomer) errors.push(`Walk-in customer must pay the full bill (Rs. ${remaining.toFixed(2)} still unpaid). Select a customer to put the rest on Udhar.`);
+    if (remaining > 0.004 && !selectedCustomer) errors.push(`Walk-in customer must pay the full bill (Rs. ${remaining.toFixed(2)} still unpaid). To put it on Udhar, choose a customer in the Customer list above.`);
     return { cash, nonCash, change, paid, remaining, errors, label: remaining <= 0.004 ? 'CASH' : paid > 0 ? 'PARTIAL' : 'UDHAR' };
   }, [payRows, serverTotal, grandTotal, selectedCustomer]);
   const canComplete = quoteState === 'ok' && !!quote && !reasonMissing && !authMissing && paySummary.errors.length === 0;
@@ -1263,19 +1278,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
               <select
                 aria-label="POS customer"
                 value={selectedCustomer?.id || ''}
-                onChange={(e) => {
-                  const id = Number(e.target.value);
-                  const found = customers.find(c => c.id === id) || null;
-                  setSelectedCustomer(found);
-                }}
+                onChange={(e) => chooseCustomer(e.target.value)}
                 className="w-full bg-white text-slate-900 text-xs p-1.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-medium"
               >
-                <option value="">Walk-in Cash Customer (نقد گاہک)</option>
-                {customers.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.phone}) - Udhar: Rs. {c.current_balance}
-                  </option>
-                ))}
+                {renderCustomerOptions()}
               </select>
 
               {selectedCustomer && (
@@ -1446,6 +1452,25 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
             </div>
 
             <div className="space-y-4 text-xs">
+
+              {/* Customer: the same choice as the POS screen (Udhar and Partial need a customer) */}
+              <div>
+                <label htmlFor="paymentCustomer" className="block text-slate-300 font-semibold mb-2">Customer:</label>
+                <select
+                  id="paymentCustomer"
+                  aria-label="Payment customer"
+                  value={selectedCustomer?.id || ''}
+                  onChange={(e) => chooseCustomer(e.target.value)}
+                  className="w-full bg-slate-800 text-white p-2 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-500"
+                >
+                  {renderCustomerOptions()}
+                </select>
+                {selectedCustomer && (
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    Current Udhar balance: <span className="text-slate-200 font-semibold">Rs. {(Number(selectedCustomer.current_balance) || 0).toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
               
               {/* Payment Method Selector */}
               <div>
@@ -1455,7 +1480,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
                     type="button"
                     onClick={() => shortcutFullCash(serverTotal ?? grandTotal)}
                     className={`py-2.5 px-2 rounded-xl font-bold border text-center text-xs transition-all ${
-                      paymentMethod === 'CASH'
+                      paySummary.label === 'CASH'
                         ? 'bg-emerald-600 border-emerald-500 text-white shadow-md'
                         : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                     }`}
@@ -1467,7 +1492,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
                     type="button"
                     onClick={() => shortcutPartial(serverTotal ?? grandTotal)}
                     className={`py-2.5 px-2 rounded-xl font-bold border text-center text-xs transition-all ${
-                      paymentMethod === 'PARTIAL'
+                      paySummary.label === 'PARTIAL'
                         ? 'bg-amber-600 border-amber-500 text-white shadow-md'
                         : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                     }`}
@@ -1479,7 +1504,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
                     type="button"
                     onClick={shortcutUdhar}
                     className={`py-2.5 px-2 rounded-xl font-bold border text-center text-xs transition-all ${
-                      paymentMethod === 'UDHAR'
+                      paySummary.label === 'UDHAR'
                         ? 'bg-rose-600 border-rose-500 text-white shadow-md'
                         : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                     }`}
@@ -1496,7 +1521,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
                   <button type="button" data-testid="add-payment-row" onClick={() => setPayRows((rows) => [...rows, newRow(rows.some((r) => r.method === 'CASH') ? 'CARD' : 'CASH', Math.max(0, paySummary.remaining) || '')])}
                     className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-700">+ Add payment</button>
                 </div>
-                {payRows.length === 0 && <div className="text-slate-400 bg-slate-800/50 border border-slate-700 rounded-xl p-2">No payment now: the whole bill goes on Udhar (a customer is required).</div>}
+                {payRows.length === 0 && (
+                  <div className="text-slate-400 bg-slate-800/50 border border-slate-700 rounded-xl p-2">
+                    {selectedCustomer
+                      ? `No payment now: the whole bill (Rs. ${(Number(serverTotal ?? grandTotal) || 0).toFixed(2)}) goes on ${selectedCustomer.name}'s Udhar.`
+                      : 'No payment now: the whole bill goes on Udhar, which needs a customer. Choose one in the Customer list above.'}
+                  </div>
+                )}
                 {payRows.map((r, i) => (
                   <div key={r.key} className="grid grid-cols-12 gap-1.5 items-center" data-testid="payment-row">
                     <select aria-label={`Payment ${i + 1} method`} value={r.method} onChange={(e) => setPayRows((rows) => rows.map((x) => (x.key === r.key ? { ...x, method: e.target.value as PayRow['method'] } : x)))}
