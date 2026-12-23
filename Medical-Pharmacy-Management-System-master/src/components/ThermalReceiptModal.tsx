@@ -3,6 +3,50 @@ import React from 'react';
 import { SaleHeader, SystemSettings } from '../types';
 import { Printer, X, Download, CheckCircle, Pill } from 'lucide-react';
 
+/** Receipt paper width (the thermal printer's driver does the rest). */
+const RECEIPT_PAGE_SIZE = '80mm';
+const PRINT_ERROR_TEXT = 'The receipt could not be printed. Check the printer and try again.';
+
+/**
+ * A standalone HTML document with only the receipt: the same rendered receipt element and the app's own styles, so the
+ * printed receipt is exactly the receipt shown on screen (never the whole app window).
+ */
+function receiptDocument(el: HTMLElement): string {
+  const css: string[] = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    try { for (const rule of Array.from(sheet.cssRules)) css.push(rule.cssText); } catch { /* a style sheet we may not read: skipped */ }
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title><style>${css.join('\n')}</style>`
+    + '<style>@page { margin: 0; } html, body { margin: 0; padding: 0; background: #fff; }'
+    + ' #thermal-receipt-printable { width: 100%; box-sizing: border-box; border: 0; border-radius: 0; box-shadow: none; }</style>'
+    + `</head><body>${el.outerHTML}</body></html>`;
+}
+
+/**
+ * Print the receipt without blocking the app window. Desktop app: the main process prints it in a hidden window
+ * (IPC print:html) and answers with the outcome. Browser: a hidden frame with only the receipt.
+ */
+async function sendReceiptToPrinter(el: HTMLElement): Promise<{ ok: boolean; cancelled?: boolean }> {
+  const html = receiptDocument(el);
+  const printHtml = window.braintech?.print?.printHtml;
+  if (printHtml) {
+    const r = await printHtml({ html, pageSize: RECEIPT_PAGE_SIZE });
+    if (r?.success) return { ok: true };
+    return { ok: false, cancelled: r?.failureReason === 'cancelled' };
+  }
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0;';
+  document.body.appendChild(frame);
+  try {
+    await new Promise<void>((resolve) => { frame.onload = () => resolve(); frame.srcdoc = html; });
+    frame.contentWindow?.print();
+    return { ok: true };
+  } finally {
+    frame.remove();
+  }
+}
+
 interface ThermalReceiptModalProps {
   sale: (SaleHeader & { items?: any[] }) | null;
   settings?: SystemSettings | null;
@@ -11,16 +55,48 @@ interface ThermalReceiptModalProps {
 }
 
 export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ sale, settings, autoPrint, onClose }) => {
-  if (!sale) return null;
+  // hooks first, always in the same order (the early return for "no sale" comes after them)
+  const receiptRef = React.useRef<HTMLDivElement>(null);
+  const printingRef = React.useRef(false); // one print job at a time: automatic and manual printing share it
+  const mountedRef = React.useRef(true);
+  const autoPrintedFor = React.useRef<unknown>(null); // the sale that was already printed automatically
+  const [printing, setPrinting] = React.useState(false);
+  const [printError, setPrintError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (autoPrint) {
-      const timer = setTimeout(() => {
-        window.print();
-      }, 300);
-      return () => clearTimeout(timer);
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const printReceipt = React.useCallback(async () => {
+    const el = receiptRef.current;
+    if (!el || printingRef.current) return; // a job is already running: never a second one
+    printingRef.current = true;
+    setPrinting(true);
+    setPrintError(null);
+    try {
+      const r = await sendReceiptToPrinter(el);
+      if (mountedRef.current && !r.ok && !r.cancelled) setPrintError(PRINT_ERROR_TEXT);
+    } catch {
+      if (mountedRef.current) setPrintError(PRINT_ERROR_TEXT);
+    } finally {
+      printingRef.current = false;
+      if (mountedRef.current) setPrinting(false);
     }
-  }, [autoPrint]);
+  }, []);
+
+  // Print on Save: exactly once per sale, shortly after the receipt is shown; cancelled if the receipt closes first
+  const saleKey = sale ? (sale.id ?? sale.invoice_number) : null;
+  React.useEffect(() => {
+    if (!autoPrint || saleKey === null || autoPrintedFor.current === saleKey) return;
+    const timer = setTimeout(() => {
+      autoPrintedFor.current = saleKey;
+      void printReceipt();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [autoPrint, saleKey, printReceipt]);
+
+  if (!sale) return null;
 
   const storeName = storeNameOf(settings);
   const storeUrduName = settings?.store_urdu_name || '';
@@ -29,9 +105,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ sale, 
   const ntn = settings?.ntn_number || '';
   const footerMsg = settings?.receipt_footer || 'Get well soon! Check expiry before use. Goods once sold are not returnable without bill.';
 
-  const handlePrint = () => {
-    window.print();
-  };
+  const handlePrint = () => { void printReceipt(); };
 
   return (
     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
@@ -54,6 +128,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ sale, 
         {/* Printable Receipt Preview Container (58mm / 80mm Style) */}
         <div 
           id="thermal-receipt-printable" 
+          ref={receiptRef}
           className="bg-white text-slate-900 p-6 rounded-xl font-mono text-xs space-y-4 shadow-inner border border-slate-200"
         >
           {/* Store Logo & Header */}
@@ -208,10 +283,12 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ sale, 
         <div className="flex items-center space-x-3 pt-2">
           <button
             onClick={handlePrint}
-            className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 transition-colors shadow-lg shadow-emerald-950/40"
+            disabled={printing}
+            aria-busy={printing}
+            className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-wait text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 transition-colors shadow-lg shadow-emerald-950/40"
           >
             <Printer className="w-4 h-4" />
-            <span>Print ESC/POS Thermal Receipt</span>
+            <span>{printing ? 'Printing...' : 'Print Receipt'}</span>
           </button>
 
           <button
@@ -221,6 +298,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ sale, 
             Close
           </button>
         </div>
+        {printError && <p role="alert" className="text-xs text-rose-400 text-center">{printError}</p>}
 
       </div>
     </div>

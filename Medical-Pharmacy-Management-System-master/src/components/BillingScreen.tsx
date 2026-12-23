@@ -100,6 +100,9 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
   // USB Scanner Keypress Buffer Refs
   const barcodeBufferRef = useRef<string>('');
   const lastKeyTimeRef = useRef<number>(0);
+  // while a receipt is open, scanner keystrokes must not reach the cart behind it
+  const receiptOpenRef = useRef(false);
+  receiptOpenRef.current = completedSale !== null;
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -229,6 +232,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
   // USB Barcode Scanner Global Keyboard Stream Listener
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (receiptOpenRef.current) { barcodeBufferRef.current = ''; return; }
       const activeElement = document.activeElement;
       const isInputFocused = activeElement?.tagName === 'INPUT' || activeElement?.tagName === 'TEXTAREA' || activeElement?.tagName === 'SELECT';
 

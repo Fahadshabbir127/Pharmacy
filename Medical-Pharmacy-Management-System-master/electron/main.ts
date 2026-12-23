@@ -35,6 +35,9 @@ let backend: BackendSupervisor | null = null;
 let discovery: { close: () => void } | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+/** print:html: one job at a time, and an answer even when a printer driver never reports back */
+let printJobRunning = false;
+const PRINT_TIMEOUT_MS = 120_000;
 const conn = new Connection({ renderer: path.join(__dirname, '..', 'dist'), ui: path.join(__dirname, 'ui') });
 
 // ---------------------------------------------------------------------------------------------
@@ -326,16 +329,24 @@ function registerIpc() {
     return list.map((p) => ({ name: p.name, displayName: p.displayName, isDefault: (p as any).isDefault ?? false }));
   });
   handle('print:html', S.printHtml, async ({ html, printer, silent, landscape, pageSize }) => {
+    // one job at a time: a second request while a job runs is refused (never a duplicate print)
+    if (printJobRunning) return { success: false, failureReason: 'BUSY' };
+    printJobRunning = true;
     // printed in a hidden, sandboxed window with JavaScript disabled
     const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+    let timer: NodeJS.Timeout | undefined;
     try {
       await w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
       const size = pageSize === '80mm' ? { width: 80000, height: 297000 } : pageSize === '58mm' ? { width: 58000, height: 297000 } : pageSize;
       return await new Promise((resolve) => {
+        // a driver that never answers must not leave the caller waiting forever
+        timer = setTimeout(() => resolve({ success: false, failureReason: 'TIMEOUT' }), PRINT_TIMEOUT_MS);
         w.webContents.print({ silent: !!silent, deviceName: printer, landscape: !!landscape, pageSize: size as any, printBackground: true }, (success, failureReason) => resolve({ success, failureReason }));
       });
     } finally {
-      w.destroy();
+      if (timer) clearTimeout(timer);
+      if (!w.isDestroyed()) w.destroy();
+      printJobRunning = false;
     }
   });
 }
