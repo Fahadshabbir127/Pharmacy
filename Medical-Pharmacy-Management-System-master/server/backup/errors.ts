@@ -37,7 +37,7 @@ export type BackupErrorCode =
 const MESSAGES: Record<BackupErrorCode, string> = {
   EMPTY_SECRET: 'A backup password is required.',
   KDF_PARAMS_REJECTED: 'The backup file uses key-derivation settings outside the safe limits and was not opened.',
-  NOT_A_BACKUP: 'This file is not a BrainTech backup (.btbackup).',
+  NOT_A_BACKUP: 'This file is not a BrainPharmX backup (.btbackup).',
   UNSUPPORTED_VERSION: 'This backup was made by a newer or unknown version of the program and cannot be read here.',
   HEADER_INVALID: 'The backup file header is damaged or invalid.',
   WRONG_SECRET_OR_HEADER_DAMAGED: 'Wrong backup password, or the backup file header is damaged.',

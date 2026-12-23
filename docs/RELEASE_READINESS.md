@@ -50,7 +50,7 @@ done on the basis of code alone.
 
 ## 2. Final report material
 
-**What the project is.** BrainTech Pharmacy AI: a Windows desktop pharmacy system (Electron, React, Node, SQLite)
+**What the project is.** BrainPharmX (formerly BrainTech Pharmacy AI): a Windows desktop pharmacy system (Electron, React, Node, SQLite)
 that runs on a main computer and serves other computers in the shop over an encrypted local network.
 
 **What was done (by phase).**

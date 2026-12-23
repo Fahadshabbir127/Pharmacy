@@ -1,6 +1,6 @@
-![BrainTech Pharmacy AI](screenshots/banner.png)
+![BrainPharmX](screenshots/banner.png)
 
-# BrainTech Pharmacy AI
+# BrainPharmX
 
 An offline-first pharmacy management system for Windows: point of sale, batch-level stock with expiry tracking,
 customers and credit (udhar), purchases, reports and encrypted, verified backups. It runs on one computer or on a
@@ -53,11 +53,11 @@ Until a release is published, the Windows builds are attached to the CI runs of 
 
 1. Open the repository's **Actions** tab, choose the **windows-ci** workflow and the latest successful run
    (sign in to GitHub).
-2. Under **Artifacts**, download **braintech-pharmacy-ai-windows-x64** (a zip, kept for 14 days). It contains:
-   - `BrainTech-Pharmacy-AI-<version>-x64-setup.exe`: the installer;
-   - `BrainTech-Pharmacy-AI-<version>-x64-portable.exe`: the portable build (no installation);
+2. Under **Artifacts**, download **brainpharmx-windows-x64** (a zip, kept for 14 days). It contains:
+   - `BrainPharmX-<version>-x64-setup.exe`: the installer;
+   - `BrainPharmX-<version>-x64-portable.exe`: the portable build (no installation);
    - `SHA256SUMS.txt`: the SHA-256 of each file.
-3. Check a file before running it (PowerShell): `Get-FileHash .\BrainTech-Pharmacy-AI-1.0.0-x64-setup.exe -Algorithm SHA256`
+3. Check a file before running it (PowerShell): `Get-FileHash .\BrainPharmX-1.0.0-x64-setup.exe -Algorithm SHA256`
    must print the value listed in `SHA256SUMS.txt`.
 
 ## Installation
@@ -68,7 +68,8 @@ the installation folder and finish; shortcuts are created on the desktop and in 
 
 **Portable.** Run `…-portable.exe` directly. It uses the same data folder as the installed app.
 
-**Where the data lives:** `C:\ProgramData\BrainTechPharmacyAI` (shared by all Windows accounts on the computer).
+**Where the data lives:** `C:\ProgramData\BrainTechPharmacyAI` (shared by all Windows accounts on the computer). The
+folder keeps the product's former name (BrainTech Pharmacy AI) so that existing installations keep their data.
 Uninstalling the app **does not delete** this folder.
 
 ## First-time setup

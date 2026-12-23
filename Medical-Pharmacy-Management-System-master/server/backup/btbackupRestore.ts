@@ -32,7 +32,7 @@ export type RestoreOpenCode =
 
 const MESSAGES: Record<RestoreOpenCode, string> = {
   BACKUP_PASSWORD_REQUIRED: 'Enter the password this backup was made with.',
-  RESTORE_NOT_A_BACKUP: 'This file is not a BrainTech encrypted backup (.btbackup). Your data is unchanged.',
+  RESTORE_NOT_A_BACKUP: 'This file is not a BrainPharmX encrypted backup (.btbackup). Your data is unchanged.',
   RESTORE_UNSUPPORTED_VERSION: 'This backup was made by a newer or unknown version of the program and cannot be read. Your data is unchanged.',
   // Phase 9B M-3A (decision 7): a failed header check is reported neutrally; it never claims the password is wrong
   RESTORE_UNREADABLE_WITH_PASSWORD: 'The backup could not be opened with this password: the password may be different from the one this backup was made with, or the beginning of the file is damaged. Your data is unchanged.',

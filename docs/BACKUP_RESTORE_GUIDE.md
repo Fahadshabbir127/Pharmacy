@@ -73,7 +73,7 @@ Messages you may see:
 |---|---|---|
 | The backup could not be opened with this password (`RESTORE_UNREADABLE_WITH_PASSWORD`) | The password may be different from the one this backup was made with, **or** the start of the file is damaged. The program cannot tell which and never claims the password is wrong. | Try the password that was in use when the backup was made. If none works, try another copy of the backup. |
 | The backup file is damaged (`RESTORE_DAMAGED`) | The file was changed or is incomplete. | Use another copy. |
-| Not a BrainTech encrypted backup (`RESTORE_NOT_A_BACKUP`) | Wrong file. | Choose a `.btbackup` file. |
+| Not a BrainPharmX encrypted backup (`RESTORE_NOT_A_BACKUP`) | Wrong file. | Choose a `.btbackup` file. |
 | Larger than supported (`RESTORE_TOO_LARGE`) | Over 1 GiB. | Contact support. |
 | A backup or another restore is running (`BACKUP_IN_PROGRESS`) | Try again when it has finished. | |
 | Restored, but the history could not be updated | The restored data is in use; the history is updated at the next start. | Restart the program when convenient. |

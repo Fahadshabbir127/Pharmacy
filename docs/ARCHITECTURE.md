@@ -1,13 +1,13 @@
-# Architecture: BrainTech Pharmacy AI (desktop, offline-first, LAN host/client)
+# Architecture: BrainPharmX (desktop, offline-first, LAN host/client)
 
 Status: approved design (Phase 1). **Implemented through Phase 4**; see §17 for what was built and where it differs from the design. The current system is described in `PROJECT_AUDIT.md`.
 
 | | |
 |---|---|
-| Product | BrainTech Pharmacy AI |
+| Product | BrainPharmX (formerly BrainTech Pharmacy AI) |
 | App ID | `com.braintech.pharmacy` |
-| Installer | `BrainTech Pharmacy AI Setup.exe` |
-| Portable | `BrainTech Pharmacy AI Portable.exe` |
+| Installer | `BrainPharmX-<version>-x64-setup.exe` |
+| Portable | `BrainPharmX-<version>-x64-portable.exe` |
 | Platform | Windows 10/11 x64 (the minimum is set by the Electron version; confirmed in CI) |
 | Stack kept | React 19 + Vite UI, Express backend (no rewrite), SQLite file format |
 | Changed | sql.js → better-sqlite3; Electron shell added |
@@ -389,7 +389,7 @@ The engine runs inside the server process since 9A.4 (see "Server runtime integr
 
 ## 13. Branding and configuration
 
-- The product name, icons, installer and window title are "BrainTech Pharmacy AI".
+- The product name, installer, shortcuts and window titles are "BrainPharmX" (renamed from "BrainTech Pharmacy AI"). Internal identifiers keep the old name so existing installations and paired computers stay compatible: the data folder `BrainTechPharmacyAI`, the Electron app name (it locates the window storage), `appId`, `app://braintech`, `window.braintech`, the `x-braintech-client` header, LAN discovery messages and restore-marker formats.
 - Pharmacy identity comes from settings: `store_name`, `store_urdu_name`, address, phone, NTN, logo (stored in the DB as a data URI, max 256 KB) and message templates with `{store_name}` placeholders.
 - A fresh install gets neutral defaults entered in the wizard. Existing DBs keep their stored values.
 

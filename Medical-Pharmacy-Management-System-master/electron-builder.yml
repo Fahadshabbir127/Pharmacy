@@ -2,8 +2,8 @@
 # electron-builder is not a project dependency; CI runs a pinned version with npx (no lockfile change).
 # Build first: `npm run build:desktop` (dist/ = React UI, dist-electron/ = main, preload, server, backup worker, ui).
 
-appId: com.braintech.pharmacyai          # approved by the owner 2026-12-21; the installed identity: never change it after the first release
-productName: BrainTech Pharmacy AI
+appId: com.braintech.pharmacyai          # approved by the owner 2026-12-21; the installed identity: never change it after the first release (kept for the BrainPharmX rename)
+productName: BrainPharmX
 copyright: Copyright © BrainTech
 
 directories:
@@ -46,12 +46,12 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: BrainTech Pharmacy AI
-  artifactName: "BrainTech-Pharmacy-AI-${version}-${arch}-setup.${ext}"
+  shortcutName: BrainPharmX
+  artifactName: "BrainPharmX-${version}-${arch}-setup.${ext}"
   # Never delete the pharmacy data on uninstall: the data folder is outside the install folder and is not touched.
   deleteAppDataOnUninstall: false
 
 portable:
-  artifactName: "BrainTech-Pharmacy-AI-${version}-${arch}-portable.${ext}"
+  artifactName: "BrainPharmX-${version}-${arch}-portable.${ext}"
 
 publish: null                            # artifacts are only uploaded by CI; nothing is published automatically

@@ -57,7 +57,7 @@ export class BackendSupervisor {
     const out = fs.createWriteStream(path.join(paths.logs(), 'backend.log'), { flags: 'a' });
 
     const child = utilityProcess.fork(path.join(__dirname, 'server.cjs'), [], {
-      serviceName: 'BrainTech Pharmacy backend',
+      serviceName: 'BrainPharmX backend',
       stdio: 'pipe',
       env: {
         ...process.env,

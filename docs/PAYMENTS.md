@@ -1,6 +1,6 @@
 # Payments (Phase 7, Batches 1–2e)
 
-This document describes how BrainTech Pharmacy AI records and protects money, as built and verified up to Phase 7 Batch 2e. It covers the approved decisions E1–E9, P1–P8, Q1 and the advance-priority decision. Verification results are in `TESTING_REPORT.md`.
+This document describes how BrainPharmX records and protects money, as built and verified up to Phase 7 Batch 2e. It covers the approved decisions E1–E9, P1–P8, Q1 and the advance-priority decision. Verification results are in `TESTING_REPORT.md`.
 
 ## 1. Rules
 

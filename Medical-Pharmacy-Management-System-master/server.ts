@@ -3379,7 +3379,7 @@ async function startServer() {
     // Queue a test message to email_queue
     if (!targetEmail) return res.status(400).json({ error: 'Enter an email address to send the test message to.' });
     const testSubject = `SMTP Gateway Connection Test - ${storeLabel()}`;
-    const testBody = `This is a test notification sent from ${storeLabel()} (BrainTech Pharmacy AI).\n\nSMTP Configuration Verified:\nHost: ${smtpHost}:${smtpPort}\nSender/Username: ${smtpUser}\nTimestamp: ${new Date().toLocaleString()}\n\nIf you received this message, your SMTP Email Gateway configuration is working correctly!`;
+    const testBody = `This is a test notification sent from ${storeLabel()} (BrainPharmX).\n\nSMTP Configuration Verified:\nHost: ${smtpHost}:${smtpPort}\nSender/Username: ${smtpUser}\nTimestamp: ${new Date().toLocaleString()}\n\nIf you received this message, your SMTP Email Gateway configuration is working correctly!`;
 
     const userTenantId = req.user?.tenant_id || 1;
     db.run(`
@@ -3752,7 +3752,7 @@ async function startServer() {
   app.get('/api/backup/mysql-export', authenticateToken, requireRoles(['ADMIN', 'SUPER_ADMIN']), async (req: AuthRequest, res) => {
     try {
       let sqlOutput = `-- ========================================================\n`;
-      sqlOutput += `-- ${storeLabel()} - BrainTech Pharmacy AI database export\n`;
+      sqlOutput += `-- ${storeLabel()} - BrainPharmX database export\n`;
       sqlOutput += `-- MySQL / MariaDB Full Database Migration Dump\n`;
       sqlOutput += `-- Exported At: ${new Date().toISOString()}\n`;
       sqlOutput += `-- Target RDBMS: MySQL 5.7+ / MySQL 8.0+ / MariaDB 10.3+\n`;
@@ -4285,7 +4285,7 @@ async function startServer() {
   });
   const actualPort = (httpServer.address() as any)?.port ?? PORT;
   console.log(`====================================================`);
-  console.log(`BrainTech Pharmacy AI server (${MODE}) listening on ${tlsMaterial ? 'https' : 'http'}://${BIND}:${actualPort}`);
+  console.log(`BrainPharmX server (${MODE}) listening on ${tlsMaterial ? 'https' : 'http'}://${BIND}:${actualPort}`);
   console.log(`====================================================`);
   (process as any).parentPort?.postMessage({ type: 'listening', port: actualPort, fingerprint });
   // Phase 9A.4 (T1), TESTS ONLY: run one backup in this process (in the desktop app: Electron's utilityProcess) when

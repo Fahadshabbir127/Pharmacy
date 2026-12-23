@@ -63,7 +63,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: braintech-pharmacy-ai-windows-x64
+          name: brainpharmx-windows-x64
           path: |
             Medical-Pharmacy-Management-System-master/release/*.exe
             Medical-Pharmacy-Management-System-master/release/SHA256SUMS.txt
