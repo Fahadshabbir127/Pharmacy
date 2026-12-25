@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -279,7 +279,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -525,7 +525,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -773,7 +773,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -933,7 +933,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1282,30 +1282,69 @@ jobs:
 #   if ($bad) { Set-BpxResult V1 'FAIL' ('ARTIFACT_' + ($bad -join '_')); throw 'V1' }
 #   Set-BpxResult V1 'PASS'
 #
-#   # V2 download: two explicit requests; the GitHub token is never sent to the storage host
+#   # V2 download: two explicit HttpClient requests, neither following redirects by itself (Invoke-WebRequest with
+#   # -MaximumRedirection 0 throws instead of returning the redirect, Stage 2 run 51777487964).
+#   #  1. api.github.com, with the job token: must answer 302/307 with a Location.
+#   #  2. the storage host, by a SEPARATE client built without any authorization header.
+#   # The Location is validated (absolute https, no user info, allowed host) and masked before anything else; only its
+#   # host is logged. Every network or file error is recorded as an explicit V2 FAIL code (never a missing result), and
+#   # the length and SHA-256 of the download are checked before the zip is opened.
+#   Add-Type -AssemblyName System.Net.Http
 #   $zip = Join-Path $env:RUNNER_TEMP 'bpx.zip'
-#   $ProgressPreference = 'SilentlyContinue'
+#   $ua = 'brainpharmx-stage2-verify'
 #   $v2 = ''
 #   for ($try = 1; $try -le 2; $try++) {
 #     $v2 = ''
-#     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-#     $r = Invoke-WebRequest -Uri "$api/zip" -Headers $h -MaximumRedirection 0 -SkipHttpErrorCheck
-#     if (@(302, 307) -notcontains [int]$r.StatusCode) { $v2 = "UNEXPECTED_API_RESPONSE_$([int]$r.StatusCode)"; continue }
-#     $loc = [string](@($r.Headers['Location']) | Select-Object -First 1)
-#     if (-not $loc) { $v2 = 'REDIRECT_WITHOUT_LOCATION'; continue }
-#     Write-Host "::add-mask::$loc"
-#     $u = $null
-#     if (-not [Uri]::TryCreate($loc, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -ne 'https' -or $u.UserInfo) { $v2 = 'REDIRECT_URL_INVALID'; break }
-#     $rhost = $u.Host.ToLowerInvariant()
-#     if (-not ($rhost.EndsWith('.blob.core.windows.net') -or $rhost.EndsWith('.actions.githubusercontent.com'))) { $v2 = 'REDIRECT_HOST_UNEXPECTED'; Write-Host "redirect host (not allowed): $rhost"; break }
-#     Write-Host "redirect host: $rhost"
-#     $r2 = Invoke-WebRequest -Uri $u -MaximumRedirection 0 -SkipHttpErrorCheck -OutFile $zip -PassThru -TimeoutSec 600
-#     if ([int]$r2.StatusCode -ne 200) { $v2 = "DOWNLOAD_HTTP_$([int]$r2.StatusCode)"; continue }
-#     $cl = @($r2.Headers['Content-Length']) | Select-Object -First 1
-#     if ($cl -and ([int64]$cl -ne $BPX.ZipSize)) { $v2 = 'DOWNLOAD_CONTENT_LENGTH'; continue }
-#     if ((Get-Item -LiteralPath $zip).Length -ne $BPX.ZipSize) { $v2 = 'DOWNLOAD_LENGTH'; continue }
-#     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $BPX.ZipSha) { $v2 = 'DOWNLOAD_DIGEST'; continue }
-#     break
+#     $apiClient = $null; $storeClient = $null; $resp = $null; $resp2 = $null
+#     try {
+#       if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+#       # 1. the GitHub API (the only request that carries the token)
+#       $apiHandler = [System.Net.Http.HttpClientHandler]::new()
+#       $apiHandler.AllowAutoRedirect = $false
+#       $apiClient = [System.Net.Http.HttpClient]::new($apiHandler)
+#       $apiClient.Timeout = [TimeSpan]::FromSeconds(60)
+#       $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$api/zip")
+#       $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $env:GH_TOKEN)
+#       [void]$req.Headers.TryAddWithoutValidation('Accept', 'application/vnd.github+json')
+#       [void]$req.Headers.TryAddWithoutValidation('X-GitHub-Api-Version', '2022-11-28')
+#       [void]$req.Headers.TryAddWithoutValidation('User-Agent', $ua)
+#       $resp = $apiClient.Send($req)
+#       $code = [int]$resp.StatusCode
+#       if (@(302, 307) -notcontains $code) { $v2 = "UNEXPECTED_API_RESPONSE_$code"; continue }
+#       $u = $resp.Headers.Location
+#       if (-not $u) { $v2 = 'REDIRECT_WITHOUT_LOCATION'; continue }
+#       if (-not $u.IsAbsoluteUri) { $v2 = 'REDIRECT_URL_INVALID'; break }
+#       Write-Host "::add-mask::$($u.AbsoluteUri)"
+#       if ($u.Scheme -ne 'https' -or $u.UserInfo) { $v2 = 'REDIRECT_URL_INVALID'; break }
+#       $rhost = $u.Host.ToLowerInvariant()
+#       if (-not ($rhost.EndsWith('.blob.core.windows.net') -or $rhost.EndsWith('.actions.githubusercontent.com'))) { $v2 = 'REDIRECT_HOST_UNEXPECTED'; Write-Host "redirect host (not allowed): $rhost"; break }
+#       Write-Host "redirect host: $rhost"
+#       # 2. the storage host: a separate client and request, with no authorization header at all
+#       $storeHandler = [System.Net.Http.HttpClientHandler]::new()
+#       $storeHandler.AllowAutoRedirect = $false
+#       $storeClient = [System.Net.Http.HttpClient]::new($storeHandler)
+#       $storeClient.Timeout = [TimeSpan]::FromSeconds(600)
+#       $req2 = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $u)
+#       [void]$req2.Headers.TryAddWithoutValidation('User-Agent', $ua)
+#       if ($null -ne $req2.Headers.Authorization -or $null -ne $storeClient.DefaultRequestHeaders.Authorization) { $v2 = 'HARNESS_AUTH_ON_STORAGE_REQUEST'; break }
+#       $resp2 = $storeClient.Send($req2, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
+#       $code2 = [int]$resp2.StatusCode
+#       if ($code2 -ne 200) { $v2 = "DOWNLOAD_HTTP_$code2"; continue }
+#       $cl = $resp2.Content.Headers.ContentLength
+#       if ($null -ne $cl -and [int64]$cl -ne $BPX.ZipSize) { $v2 = 'DOWNLOAD_CONTENT_LENGTH'; continue }
+#       $fs = [IO.File]::Create($zip)
+#       try { $resp2.Content.ReadAsStream().CopyTo($fs) } finally { $fs.Dispose() }
+#       if ((Get-Item -LiteralPath $zip).Length -ne $BPX.ZipSize) { $v2 = 'DOWNLOAD_LENGTH'; continue }
+#       if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $BPX.ZipSha) { $v2 = 'DOWNLOAD_DIGEST'; continue }
+#       break
+#     } catch {
+#       # only the error type is recorded: the message could contain the signed download URL
+#       $e = $_.Exception
+#       while ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+#       $v2 = 'DOWNLOAD_' + (ConvertTo-BpxCode $e.GetType().Name)
+#     } finally {
+#       foreach ($d in @($resp2, $resp, $storeClient, $apiClient)) { if ($null -ne $d) { $d.Dispose() } }
+#     }
 #   }
 #   if ($v2) { Set-BpxResult V2 'FAIL' $v2; throw 'V2' }
 #   Set-BpxResult V2 'PASS'
