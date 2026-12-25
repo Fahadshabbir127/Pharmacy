@@ -2,6 +2,7 @@ import { PRODUCT_NAME, DEFAULT_TEMPLATES, storeNameOf, fileSafe, useStoreSetting
 import React, { useState, useEffect } from 'react';
 import { api, getAuthToken } from '../lib/api';
 import { User } from '../types';
+import { EncryptedBackupPanel } from './EncryptedBackupPanel';
 import { Settings, Shield, Download, Upload, Building2, Save, RefreshCw, AlertTriangle, CheckCircle, Mail, Send, Lock, Eye, EyeOff, Printer, Database, Key } from 'lucide-react';
 
 interface SettingsBackupScreenProps {
@@ -643,6 +644,9 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({ curr
 
         {/* Right Column: Password Management & Database Backups */}
         <div className="lg:col-span-5 space-y-6">
+          {/* Module 9 Group A: encrypted backups (.btbackup); the server allows them only to ADMIN on the host computer */}
+          {(currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN') && <EncryptedBackupPanel />}
+
           {/* User Password Reset & Security */}
           <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl space-y-4">
             <h3 className="font-bold text-white text-sm pb-2 border-b border-slate-800 flex items-center space-x-2">
@@ -719,7 +723,7 @@ export const SettingsBackupScreen: React.FC<SettingsBackupScreenProps> = ({ curr
           <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl space-y-4">
           <h3 className="font-bold text-white text-sm pb-2 border-b border-slate-800 flex items-center space-x-2">
             <Shield className="w-4 h-4 text-emerald-400" />
-            <span>Platform Database Backup & MySQL Migration</span>
+            <span>Legacy Export (.kmhbackup) & MySQL Migration</span>
           </h3>
 
           {/* Export Encrypted Backup */}

@@ -32,6 +32,7 @@ import { BackupLock, sweepWorkDir, type SweepResult } from './lock';
 import { backupLayout, MAX_BACKUP_FILE_BYTES, MAX_DATABASE_BYTES, newBackupName } from './paths';
 import { ensurePrivateDir, verifyPrivateFile, type PrivateDirOptions } from './privateDir';
 import { SQLITE_SIDECARS } from './snapshot';
+import { StageTimers } from './stageTimers';
 import { parseWorkerMessage, type CreateFacts, type VerifyFacts, type WorkerJob, type WorkerStage } from './workerProtocol';
 
 export const BACKUP_KINDS = ['manual', 'scheduled', 'prerestore'] as const;
@@ -48,11 +49,26 @@ const APP_VERSION = /^[0-9A-Za-z.+_-]{1,64}$/;
 
 export interface WorkerEntry { file: string; execArgv: string[]; workerData?: Record<string, unknown> }
 
-/** The worker script: next to the bundle as backup-worker.cjs, or worker.ts through the tsx loader (development, tests). */
+/**
+ * This module's own file: import.meta.url (ES modules, tsx, and the desktop bundle, which shims it) or, in a plain
+ * CommonJS bundle where esbuild leaves import.meta empty (the legacy `npm run build` -> dist/server.cjs), __filename.
+ */
+function moduleFile(): string {
+  const url = (import.meta as { url?: unknown }).url;
+  if (typeof url === 'string' && url.length > 0) return fileURLToPath(url);
+  if (typeof __filename === 'string' && __filename.length > 0) return __filename;
+  throw new BackupError('WORKER_FAILED', 'start');
+}
+
+/**
+ * The worker script: always a fixed file name next to this module (never taken from configuration or input):
+ * backup-worker.cjs next to a bundle (dist-electron/ for the desktop app, dist/ for the legacy build), or worker.ts
+ * through the tsx loader (development, tests).
+ */
 export function defaultWorkerEntry(): WorkerEntry {
-  const here = fileURLToPath(import.meta.url);
+  const here = moduleFile();
   if (here.endsWith('.cjs')) return { file: path.join(path.dirname(here), 'backup-worker.cjs'), execArgv: [] };
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+  const tsx = pathToFileURL(createRequire(here).resolve('tsx')).href;
   return { file: path.join(path.dirname(here), 'worker.ts'), execArgv: ['--import', tsx] };
 }
 
@@ -78,10 +94,14 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
   if (o.signal?.aborted) return Promise.reject(new BackupError('CANCELLED', 'start'));
   return new Promise<T>((resolve, reject) => {
     let outcome: Outcome<T> | null = null;
-    let overall: NodeJS.Timeout | undefined;
-    let idle: NodeJS.Timeout | undefined;
     let worker: Worker;
-    const stopTimers = () => { clearTimeout(overall); clearTimeout(idle); o.signal?.removeEventListener('abort', onAbort); };
+    // M1: overall timeout always active; idle timeout paused while the worker is in a blocking stage (stageTimers.ts)
+    const timers = new StageTimers({
+      overallMs: o.timeoutMs,
+      idleMs: o.idleTimeoutMs,
+      onTimeout: (kind) => fail('TIMEOUT', kind),
+    });
+    const stopTimers = () => { timers.stop(); o.signal?.removeEventListener('abort', onAbort); };
     const settle = (r: Outcome<T>) => {
       if (outcome) return;
       outcome = r;
@@ -89,7 +109,6 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
       void worker.terminate().catch(() => undefined); // resolves the promise through 'exit'
     };
     const fail = (code: 'TIMEOUT' | 'CANCELLED' | 'WORKER_FAILED', stage: string) => settle({ ok: false, error: new BackupError(code, stage) });
-    const armIdle = () => { clearTimeout(idle); idle = setTimeout(() => fail('TIMEOUT', 'idle'), o.idleTimeoutMs); };
     const onAbort = () => fail('CANCELLED', 'signal');
     try {
       worker = new Worker(o.entry.file, {
@@ -101,14 +120,13 @@ export function runWorker<T extends CreateFacts | VerifyFacts>(job: WorkerJob, o
       reject(new BackupError('WORKER_FAILED', 'start'));
       return;
     }
-    overall = setTimeout(() => fail('TIMEOUT', 'overall'), o.timeoutMs);
-    armIdle();
+    timers.start();
     o.signal?.addEventListener('abort', onAbort, { once: true });
     worker.on('message', (raw: unknown) => {
       if (outcome) return;
       let m;
       try { m = parseWorkerMessage(raw, job); } catch { fail('WORKER_FAILED', 'protocol'); return; }
-      armIdle();
+      timers.onMessage(m.type === 'progress' ? m.stage : undefined);
       if (m.type === 'progress') { try { o.onProgress?.({ stage: m.stage, bytesDone: m.bytesDone, bytesTotal: m.bytesTotal }); } catch { /* caller's callback */ } }
       else if (m.type === 'done') settle({ ok: true, value: m.result as T });
       else settle({ ok: false, error: new BackupError(m.code, m.stage) });
@@ -141,6 +159,18 @@ export interface CreateBackupOptions {
   timeoutMs?: number;
   idleTimeoutMs?: number;
   onProgress?: (p: BackupProgress) => void;
+  /**
+   * Phase 9B M1b: called once the verified file is published, while the backup lock is STILL held (so nobody else
+   * holding the lock, e.g. a history reconciliation, can see the new file before this call has returned). It must
+   * not take the backup lock itself. An error it throws is ignored: the published backup stays a success.
+   */
+  onPublished?: (r: CreateBackupResult) => void;
+  /**
+   * Phase 9B M1b: called once when an attempt fails after the lock was taken, after the worker has stopped and the
+   * cleanup has run, while the lock is still held. Failures before the lock (invalid options, lock busy, private
+   * folder checks) do not call it. An error it throws is ignored; the original error is rethrown.
+   */
+  onFailed?: (e: unknown) => void;
   // injection for tests only
   workerEntry?: WorkerEntry;
   workerResourceLimits?: ResourceLimits;
@@ -216,6 +246,7 @@ export async function createBackup(o: CreateBackupOptions): Promise<CreateBackup
   let snapshotRemoved = false;
   let published = false;
   let cleanupPending = 0;
+  let failure: { error: unknown } | null = null;
   try {
     await sweepWorkDir(lock, { ...pd, retry: o.retry });
     await checkBackupSpace(layout, o.statfs);
@@ -253,15 +284,21 @@ export async function createBackup(o: CreateBackupOptions): Promise<CreateBackup
     published = true;
     cleanupPending += r.cleanupPending;
     progress({ stage: 'publish', bytesDone: facts.fileBytes, bytesTotal: facts.fileBytes });
-    return {
+    const result: CreateBackupResult = {
       name: path.basename(r.finalPath), path: r.finalPath, backupId, createdAt, kind: o.kind,
       fileBytes: facts.fileBytes, plaintextBytes: facts.plaintextBytes, plaintextSha256: facts.plaintextSha256, dataRecords: facts.dataRecords,
       schemaVersion: facts.snapshot.schemaVersion, rowCounts: facts.snapshot.rowCounts, kdf, durationMs: Date.now() - started, cleanupPending,
     };
+    try { o.onPublished?.(result); } catch { /* the caller's hook; the published backup stays a success */ }
+    return result;
+  } catch (e) {
+    failure = { error: e };
+    throw e;
   } finally {
     if (part && partOpen) await part.handle.close().catch(() => undefined);
     if (snap && !snapshotRemoved) await removeSnapshot(snap.path, o.retry).catch(() => undefined); // leftovers: next sweep
     if (part && !published) await removeWithRetry(part.path, o.retry).catch(() => undefined);
+    if (failure) { try { o.onFailed?.(failure.error); } catch { /* the caller's hook */ } }
     lock.release();
   }
 }

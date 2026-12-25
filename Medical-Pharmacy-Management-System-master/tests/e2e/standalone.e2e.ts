@@ -20,7 +20,7 @@ afterAll(async () => { if (inst) await quit(inst); }, 60_000);
 describe('first run', () => {
   it('opens the setup wizard (no account exists, no demo login works)', async () => {
     expect(inst.win.url()).toBe('app://braintech/__app/setup.html');
-    expect(await inst.win.title()).toBe('BrainTech Pharmacy AI - Setup');
+    expect(await inst.win.title()).toBe('BrainPharmX - Setup');
     await inst.win.screenshot({ path: path.join(base, '01-wizard.png') });
   });
 

@@ -1,4 +1,4 @@
-# Using BrainTech Pharmacy AI on several computers (LAN setup guide)
+# Using BrainPharmX on several computers (LAN setup guide)
 
 This guide is for pharmacy owners and staff. No internet connection is needed: the computers only need to be connected to the **same router**, by Wi-Fi or cable.
 
@@ -15,7 +15,7 @@ All pharmacy data is stored **only on this computer**. The other computers ("cli
 
 ## 2. Set up the main computer
 
-1. Install BrainTech Pharmacy AI and open it.
+1. Install BrainPharmX and open it.
 2. Choose **Main pharmacy server**.
 3. Choose one of:
    - **Start a new pharmacy**, then enter the pharmacy name and create the administrator account (your own username and a strong password); or
@@ -28,7 +28,7 @@ All pharmacy data is stored **only on this computer**. The other computers ("cli
 
 ## 3. Connect each other computer
 
-1. Install BrainTech Pharmacy AI and open it.
+1. Install BrainPharmX and open it.
 2. Choose **Connect to the pharmacy server**.
 3. If the main computer appears in the list, click it. If it does not (many routers block this search), type the **address** and **port** yourself.
 4. Type the **pairing code** shown on the main computer and a name for this computer (for example "Billing Counter").
@@ -57,7 +57,7 @@ The main computer must accept connections on **TCP port 3747** (pharmacy data, e
 Normally Windows asks the first time; choose **Private networks** and **Allow**. If you clicked *Cancel* by mistake, an administrator can add the rules:
 
 1. Open **Windows Defender Firewall with Advanced Security**.
-2. **Inbound Rules › New Rule › Program**, choose `BrainTech Pharmacy AI.exe`, **Allow the connection**, tick **Private** only.
+2. **Inbound Rules › New Rule › Program**, choose `BrainPharmX.exe`, **Allow the connection**, tick **Private** only.
 
 The installer will offer to add these rules automatically (Phase 11, not yet available).
 

@@ -1,0 +1,60 @@
+# Phase 11 (DRAFT): Windows packaging with electron-builder. Not yet run: see docs/PHASE11_PACKAGING.md.
+# electron-builder is not a project dependency; CI runs a pinned version with npx (no lockfile change).
+# Build first: `npm run build:desktop` (dist/ = React UI, dist-electron/ = main, preload, server, backup worker, ui).
+
+appId: com.braintech.pharmacyai          # approved by the owner 2026-12-21; the installed identity: never change it after the first release (kept for the BrainPharmX rename)
+productName: BrainPharmX
+copyright: Copyright © BrainTech
+
+directories:
+  output: release
+  buildResources: build-resources
+
+# Only the built runtime and production dependencies are packaged; sources, tests, fixtures and data never are.
+files:
+  - package.json
+  - dist/**
+  - dist-electron/**
+  - "!**/*.map"
+  - "!data/**"
+  - "!tests/**"
+  - "!**/*.sqlite"
+
+# asar is off for the first release: the backend runs in a utilityProcess (electron/backend.ts) and starts the backup
+# worker thread from a file next to server.cjs (server/backup/engine.ts defaultWorkerEntry). Whether both work from
+# inside an asar archive is UNVERIFIED; turning asar on is a later, tested change.
+asar: false
+
+# better-sqlite3 is a Node-API addon: the same binary loads in Node and Electron, so no Electron-specific rebuild.
+npmRebuild: false
+nodeGypRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  # BrainPharmX logo (source: build-resources/icon-source.png): the executable, taskbar, Start menu and desktop shortcuts
+  icon: build-resources/icon.ico
+  # Code signing is not configured (Phase 11 later): set CSC_LINK / CSC_KEY_PASSWORD as CI secrets when a certificate exists.
+  signAndEditExecutable: true
+
+nsis:
+  oneClick: false
+  perMachine: true                       # the data lives in C:\ProgramData\BrainTechPharmacyAI (shared by all accounts)
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: BrainPharmX
+  installerIcon: build-resources/icon.ico
+  uninstallerIcon: build-resources/icon.ico
+  artifactName: "BrainPharmX-${version}-${arch}-setup.${ext}"
+  # Never delete the pharmacy data on uninstall: the data folder is outside the install folder and is not touched.
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: "BrainPharmX-${version}-${arch}-portable.${ext}"
+
+publish: null                            # artifacts are only uploaded by CI; nothing is published automatically

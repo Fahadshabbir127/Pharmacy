@@ -107,7 +107,7 @@
         <dt>Network addresses</dt><dd>${esc((st.addresses || []).join(', ') || '(no network connection)')}</dd>
         <dt>Port</dt><dd>${esc(st.port)}</dd>
         <dt>Database</dt><dd>${st.db?.ok ? pill('CONNECTED') + ' healthy' : pill('ERROR')} &middot; schema v${esc(st.db?.schemaVersion)} &middot; ${(Number(st.db?.sizeBytes || 0) / 1048576).toFixed(1)} MB</dd>
-        <dt>Last backup</dt><dd>${st.lastBackup ? esc(new Date(st.lastBackup).toLocaleString()) : '<span class="pill warn">none yet</span> (automatic backups arrive in a later update; use Settings &rsaquo; Backup)'}</dd>
+        <dt>Last verified backup</dt><dd>${st.lastBackup ? esc(new Date(st.lastBackup).toLocaleString()) : '<span class="pill warn">none yet</span> (create one in the pharmacy app: Settings &rsaquo; Encrypted Backups)'}</dd>
         <dt>Certificate</dt><dd><code>${esc(st.fingerprintShort)}</code></dd>
         <dt>Data folder</dt><dd>${esc(st.dataFolder)}</dd></dl></div>`;
       if (info.mode === 'host') {

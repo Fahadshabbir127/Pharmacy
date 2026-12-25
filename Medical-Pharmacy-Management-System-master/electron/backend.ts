@@ -8,6 +8,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { app, utilityProcess, UtilityProcess } from 'electron';
 import { paths, log } from './store';
+import { loadBackupPassword, storeBackupPassword } from './backupPassword';
+import { createPasswordWriteHandler, newWriteChain, PENDING_WRITES_WAIT_MS, writesSettledWithin } from './passwordWriteQueue';
 import type { LocalCert } from './certs';
 
 export interface BackendInfo { port: number; fingerprint: string; localToken: string }
@@ -31,6 +33,8 @@ export class BackendSupervisor {
   private crashes: number[] = [];
   private listeners: Listener[] = [];
   info: BackendInfo | null = null;
+  /** M-1: backup-password writes run one at a time, in order, for the whole app (also across backend restarts) */
+  private readonly passwordWrites = newWriteChain();
 
   constructor(private readonly opts: { mode: 'standalone' | 'host'; hostPort: number; cert: LocalCert }) {}
 
@@ -41,11 +45,19 @@ export class BackendSupervisor {
     this.stopping = false;
     const port = this.opts.mode === 'host' ? this.opts.hostPort : await freePort();
     const localToken = crypto.randomBytes(32).toString('hex');
+    // Module 9 Group A: the backup password (decrypted here) travels only in the in-memory startup message below,
+    // never in the environment or a plain file
+    // M-1: a write still running from a previous backend finishes first; if it does not finish in time the stored
+    // setting is not known, so the new backend starts without a usable password (backups paused until it is set again)
+    const writesSettled = await writesSettledWithin(this.passwordWrites, PENDING_WRITES_WAIT_MS);
+    const loadedPassword = await loadBackupPassword();
+    if (!writesSettled) log('backup', 'a backup password save was still running; the stored backup password is treated as unreadable');
+    const backupPassword = writesSettled ? loadedPassword : { state: 'UNREADABLE' as const, storageAvailable: loadedPassword.storageAvailable, changedAt: null };
     fs.mkdirSync(paths.logs(), { recursive: true });
     const out = fs.createWriteStream(path.join(paths.logs(), 'backend.log'), { flags: 'a' });
 
     const child = utilityProcess.fork(path.join(__dirname, 'server.cjs'), [], {
-      serviceName: 'BrainTech Pharmacy backend',
+      serviceName: 'BrainPharmX backend',
       stdio: 'pipe',
       env: {
         ...process.env,
@@ -70,7 +82,18 @@ export class BackendSupervisor {
       });
       child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`The pharmacy backend stopped during startup (exit code ${code}). See logs/backend.log - a damaged database or failed upgrade stops startup on purpose.`)); });
     });
-    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken });
+    // Module 9 Group A: the backend asks this process to store a new backup password (encrypted with safeStorage).
+    // M-1: strictly one write at a time and in order; an out-of-order (older) request is refused
+    const handlePasswordWrite = createPasswordWriteHandler(storeBackupPassword, this.passwordWrites);
+    child.on('message', (m: any) => {
+      const reply = handlePasswordWrite(m);
+      if (!reply) return;
+      void reply.then((r) => {
+        if (this.child !== child) return;
+        try { child.postMessage(r); } catch { /* backend gone */ }
+      });
+    });
+    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken, backupPassword });
 
     const actualPort = await listening;
     this.info = { port: actualPort, fingerprint: this.opts.cert.fingerprint, localToken };
@@ -103,7 +126,8 @@ export class BackendSupervisor {
     const child = this.child;
     if (!child) return;
     await new Promise<void>((resolve) => {
-      const t = setTimeout(() => { child.kill(); resolve(); }, 8000);
+      // Phase 9A.4: 35 s, longer than the backend's own 30 s bounded shutdown (backup cancellation and cleanup)
+      const t = setTimeout(() => { child.kill(); resolve(); }, 35_000);
       child.once('exit', () => { clearTimeout(t); resolve(); });
       child.postMessage({ type: 'shutdown' });
     });

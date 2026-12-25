@@ -289,3 +289,82 @@ describe('administrator balance review (Q1)', () => {
     await shot('13-carried-over-open-item.png');
   }, 180_000);
 });
+
+describe('payment window: customer choice and the payment type shown', () => {
+  const NAME = 'Chaudhry Muhammad Ali'; // demo customer that no other test in this file uses
+  const posCustomer = 'select[aria-label="POS customer"]';
+  const payCustomer = 'select[aria-label="Payment customer"]';
+  const complete = 'button:has-text("Complete Sale & Print Receipt")';
+  const shortcut = { cash: 'button:has-text("Full Cash (")', partial: 'button:has-text("Partial (")', udhar: 'button:has-text("Full Udhar (")' };
+  const highlighted = async () => {
+    const cls = async (sel: string) => (await inst.win.locator(sel).getAttribute('class')) || '';
+    const on = [];
+    if ((await cls(shortcut.cash)).includes('bg-emerald-600')) on.push('cash');
+    if ((await cls(shortcut.partial)).includes('bg-amber-600')) on.push('partial');
+    if ((await cls(shortcut.udhar)).includes('bg-rose-600')) on.push('udhar');
+    return on.join(',');
+  };
+  const openPaymentWithBrufen = async () => {
+    const search = inst.win.locator('input[placeholder^="Scan Barcode or Search Medicine"]');
+    await search.fill('BF-109'); // Brufen 175
+    await search.press('Enter');
+    await inst.win.click('button:has-text("CASH")');
+    await inst.win.waitForSelector('[data-testid="server-grand-total"]:has-text("Rs. 175.00")');
+  };
+
+  it('a customer chosen inside the payment window allows Full Udhar; both customer lists stay in step; Walk-in brings the rule back; the whole bill goes on Udhar', async () => {
+    await nav('Billing / POS');
+    await inst.win.selectOption(posCustomer, '');
+    const id = await customerId(NAME);
+    const before = await balance(NAME);
+    await openPaymentWithBrufen();
+
+    // walk-in + Full Udhar: the existing rule, with the clearer message
+    await inst.win.click(shortcut.udhar);
+    await expect.poll(async () => inst.win.locator('[data-testid="payment-row-errors"]').innerText()).toMatch(/Walk-in customer must pay the full bill \(Rs\. 175\.00 still unpaid\)\. To put it on Udhar, choose a customer in the Customer list above\./);
+    expect(await inst.win.locator('text=which needs a customer. Choose one in the Customer list above.').count()).toBe(1);
+    expect(await inst.win.locator(complete).isDisabled()).toBe(true);
+
+    // choose the customer inside the payment window: the POS list follows, the error goes, Complete is enabled
+    await inst.win.selectOption(payCustomer, String(id));
+    await expect.poll(async () => inst.win.locator(posCustomer).inputValue()).toBe(String(id));
+    await expect.poll(async () => inst.win.locator('[data-testid="payment-row-errors"]').count()).toBe(0);
+    expect(await inst.win.locator(`text=No payment now: the whole bill (Rs. 175.00) goes on ${NAME}'s Udhar.`).count()).toBe(1);
+    await expect.poll(async () => inst.win.locator(complete).isEnabled()).toBe(true);
+    await shot('14-payment-window-customer-udhar.png');
+
+    // back to Walk-in inside the payment window: the POS list follows and the rule applies again
+    await inst.win.selectOption(payCustomer, '');
+    await expect.poll(async () => inst.win.locator(posCustomer).inputValue()).toBe('');
+    await expect.poll(async () => inst.win.locator('[data-testid="payment-row-errors"]').innerText()).toMatch(/Walk-in customer must pay the full bill/);
+    expect(await inst.win.locator(complete).isDisabled()).toBe(true);
+
+    // the customer again, then complete: the whole bill goes on Udhar
+    await inst.win.selectOption(payCustomer, String(id));
+    await expect.poll(async () => inst.win.locator(complete).isEnabled()).toBe(true);
+    await inst.win.click(complete);
+    await inst.win.waitForSelector('text=Invoice / Thermal Receipt', { timeout: 30_000 });
+    const receipt = await inst.win.locator('#thermal-receipt-printable').innerText();
+    expect(receipt).toMatch(/Udhar Added \(ادھار\):\s*Rs\. 175\.00/);
+    expect(receipt).toContain(NAME);
+    await shot('15-receipt-udhar-added.png');
+    await inst.win.click('button:has-text("Close")');
+    expect(await balance(NAME)).toBe(before + 175);
+  }, 120_000);
+
+  it('the highlighted shortcut follows the payment rows: Full Udhar -> Partial -> Full Cash -> Full Udhar', async () => {
+    await nav('Billing / POS');
+    await openPaymentWithBrufen();
+    await inst.win.click(shortcut.udhar);
+    await expect.poll(highlighted).toBe('udhar');
+    await inst.win.click('[data-testid="add-payment-row"]');
+    await inst.win.fill('input[aria-label="Payment 1 amount"]', '100');
+    await expect.poll(highlighted).toBe('partial');
+    await inst.win.fill('input[aria-label="Payment 1 amount"]', '175');
+    await expect.poll(highlighted).toBe('cash');
+    await inst.win.click('button[aria-label="Remove payment 1"]');
+    await expect.poll(highlighted).toBe('udhar');
+    await inst.win.click('[aria-label="Close payment"]');
+    await inst.win.click('button:has-text("Remove")');
+  }, 60_000);
+});

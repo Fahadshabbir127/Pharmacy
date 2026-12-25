@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { useLiveRefresh } from '../lib/useLiveRefresh';
 import { Truck, Plus, Trash2, CheckCircle, Package, RefreshCw, X, UserPlus, FileText, Mail, History, Calendar, ExternalLink } from 'lucide-react';
 import { PurchaseOrderModal } from './PurchaseOrderModal';
+import { selectOnFocus } from '../lib/selectOnFocus';
 
 /** `active` (Phase 8b): the screen is visible (it stays mounted while hidden). */
 export const PurchaseScreen: React.FC<{ active?: boolean }> = ({ active = true }) => {
@@ -434,8 +435,12 @@ export const PurchaseScreen: React.FC<{ active?: boolean }> = ({ active = true }
                 type="number"
                 min="1"
                 aria-label="Purchase quantity"
-                value={itemQty}
-                onChange={(e) => setItemQty(Number(e.target.value))}
+                value={Number.isNaN(itemQty) ? '' : itemQty}
+                onChange={(e) => {
+                  // an emptied field stays empty (NaN, refused by the check in Add) instead of becoming 0 and then 02
+                  setItemQty(e.target.value === '' ? NaN : Number(e.target.value));
+                }}
+                {...selectOnFocus}
                 className="w-full bg-slate-900 text-white p-2 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-500"
               />
             </div>

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { ReconnectScheduler, desktopReconnectDelay, DESKTOP_RECONNECT_DELAYS_MS } from '../../electron/reconnect';
-import { proxyIdleTimeoutMs, isEventStream, API_PROXY_IDLE_TIMEOUT_MS, EVENT_STREAM_IDLE_TIMEOUT_MS, EVENT_STREAM_KEEPALIVE_MS, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS } from '../../electron/proxyPolicy';
+import { proxyIdleTimeoutMs, isEventStream, RESTORE_PROXY_IDLE_TIMEOUT_MS, API_PROXY_IDLE_TIMEOUT_MS, EVENT_STREAM_IDLE_TIMEOUT_MS, EVENT_STREAM_KEEPALIVE_MS, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS } from '../../electron/proxyPolicy';
 import { LiveEventHub } from '../../server/events/liveEvents';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -90,6 +90,18 @@ describe('event-stream timeout vs ordinary API requests', () => {
       expect(proxyIdleTimeoutMs(m, p), `${m} ${p}`).toBe(30_000);
     }
     expect(isEventStream('GET', '/api/events')).toBe(true);
+  });
+
+  it('whole-database restores (POST only) get the long restore timeout; nothing else does', () => {
+    expect(RESTORE_PROXY_IDLE_TIMEOUT_MS).toBe(15 * 60_000);
+    for (const p of ['/api/backup/restore', '/api/backup/restore-upload', '/api/backup/import']) {
+      expect(proxyIdleTimeoutMs('POST', p), p).toBe(RESTORE_PROXY_IDLE_TIMEOUT_MS);
+      expect(proxyIdleTimeoutMs('post', p), p).toBe(RESTORE_PROXY_IDLE_TIMEOUT_MS);
+      expect(proxyIdleTimeoutMs('GET', p), `GET ${p}`).toBe(30_000);
+    }
+    for (const p of ['/api/backup/run', '/api/backup/status', '/api/backup/password', '/api/backup/export', '/api/backup/restore/x']) {
+      expect(proxyIdleTimeoutMs('POST', p), p).toBe(30_000);
+    }
   });
 
   it('the stream timeout leaves room for one late keep-alive, and the server really sends one every 20 s', () => {

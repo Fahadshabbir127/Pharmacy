@@ -1,12 +1,12 @@
 /**
  * Product branding and the pharmacy's own identity.
- * The product is "BrainTech Pharmacy AI"; each pharmacy's name, address and message texts
+ * The product is "BrainPharmX"; each pharmacy's name, address and message texts
  * come from its settings (Settings & Backups), never from hardcoded strings.
  */
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
-export const PRODUCT_NAME = 'BrainTech Pharmacy AI';
+export const PRODUCT_NAME = 'BrainPharmX';
 export const GENERIC_STORE_NAME = 'Pharmacy';
 
 /** Neutral defaults; {name}, {balance} and {store_name} are filled in when a message is created. */

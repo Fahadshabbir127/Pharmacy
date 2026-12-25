@@ -3,7 +3,8 @@
  * verifyBackupFile. Every failure must end with: the right code, nothing published, no plaintext or .partial left in
  * .work, and the lock released. Misbehaving workers come from tests/helpers/backup-worker-faulty.ts.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { Worker } from 'node:worker_threads';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +27,39 @@ let layout: BackupLayout;
 const workLeft = () => (fs.existsSync(layout.workDir) ? fs.readdirSync(layout.workDir).filter((n) => n !== 'backup.lock' && n !== 'backup.lock-journal') : []);
 const opts = (extra: Partial<CreateBackupOptions> = {}): CreateBackupOptions => ({ dataDir: root, dbFile: layout.dbFile, secret: SECRET, kind: 'manual', appVersion: '1.0.0', kdf: FAST, ...extra });
 
+/**
+ * The engine arms the idle timer when it creates the worker (engine.ts runWorker), so the idle window also covers the
+ * worker's start-up (thread, tsx loader, module loading) until its first message. That start-up differs per machine
+ * (about 0.1-0.3 s measured on Linux, 0.5-1.0 s on Windows), so the short timeouts of the timing tests are derived from
+ * it instead of being fixed: IDLE = max(300, ceil(3 x STARTUP) + 200), where STARTUP is the slowest of 3 measured
+ * starts of the same faulty worker after one warm-up start. The relationships the tests rely on (a block longer than
+ * the idle timeout, an overall timeout longer than it, a cancellation before it) are kept as multiples of IDLE.
+ */
+let IDLE = 300;
+/** milliseconds from creating the faulty worker (as runWorker does) to its first message; the probe is then terminated */
+function workerStartupMs(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const job = {
+      type: 'create', jobId: crypto.randomUUID(), dbFile: 'unused', snapshotPath: 'unused', partialFd: 0, secret: 'probe',
+      kdf: { N: 1024, r: 8, p: 1 }, chunkSize: 65536, appVersion: 'probe', kind: 'manual', backupId: crypto.randomUUID(),
+      createdAt: new Date().toISOString(), maxPlaintextBytes: 1024,
+    };
+    const t0 = performance.now();
+    // 'stuck-in-snapshot' announces 'snapshot' as its first statement and never touches the (unused) file fields
+    const w = new Worker(FAULTY, { execArgv: ['--import', TSX_LOADER], workerData: { manual: true, fault: 'stuck-in-snapshot' } });
+    let elapsed: number | null = null;
+    w.once('message', () => { elapsed = performance.now() - t0; void w.terminate(); });
+    w.once('error', reject);
+    w.once('exit', () => (elapsed === null ? reject(new Error('probe worker exited before its first message')) : resolve(elapsed)));
+    w.postMessage(job);
+  });
+}
+beforeAll(async () => {
+  await workerStartupMs(); // warm-up (tsx transform cache, module loading)
+  const runs = [await workerStartupMs(), await workerStartupMs(), await workerStartupMs()];
+  IDLE = Math.max(300, Math.ceil(3 * Math.max(...runs)) + 200);
+}, 90_000);
+
 beforeEach(() => {
   root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bt-worker-')));
   layout = backupLayout(root, path.join(root, 'pharmacy.sqlite'));
@@ -47,7 +81,8 @@ async function assertCleanAfterFailure() {
 }
 
 describe('worker failures are contained and cleaned up', () => {
-  const cases: Array<[string, Partial<CreateBackupOptions>, string, string?]> = [
+  // options may be a function: the table is built before beforeAll has measured IDLE
+  const cases: Array<[string, Partial<CreateBackupOptions> | (() => Partial<CreateBackupOptions>), string, string?]> = [
     ['crash', {}, 'WORKER_FAILED', 'crash'],
     ['exit-silently', {}, 'WORKER_FAILED', 'exit'],
     ['exit-code', {}, 'WORKER_FAILED', 'exit'],
@@ -56,12 +91,14 @@ describe('worker failures are contained and cleaned up', () => {
     ['leak', {}, 'WORKER_FAILED', 'protocol'],
     ['hang', { idleTimeoutMs: 400 }, 'TIMEOUT', 'idle'],
     ['progress-forever', { timeoutMs: 700, idleTimeoutMs: 10_000 }, 'TIMEOUT', 'overall'],
-    ['after-snapshot-hang', { idleTimeoutMs: 1500 }, 'TIMEOUT', 'idle'],
+    // hangs after announcing the blocking 'inspect' stage: since M1 (9A.4) the idle timer is paused there, so only the
+    // overall timeout stops it
+    ['after-snapshot-hang', () => ({ idleTimeoutMs: IDLE, timeoutMs: 4 * IDLE }), 'TIMEOUT', 'overall'],
     ['after-verify-fail', {}, 'VERIFY_FAILED', 'mismatch'],
   ];
   for (const [fault, extra, code, stage] of cases) {
     it(`${fault} -> ${code}${stage ? ` (${stage})` : ''}`, async () => {
-      const p = createBackup(opts({ workerEntry: faulty(fault), ...extra }));
+      const p = createBackup(opts({ workerEntry: faulty(fault), ...(typeof extra === 'function' ? extra() : extra) }));
       await expect(p).rejects.toMatchObject(stage ? { code, stage } : { code });
       await assertCleanAfterFailure();
     }, 60_000);
@@ -81,6 +118,36 @@ describe('worker failures are contained and cleaned up', () => {
 
   it('a worker script that cannot be loaded -> WORKER_FAILED', async () => {
     await expect(createBackup(opts({ workerEntry: { file: path.join(root, 'missing-worker.cjs'), execArgv: [] } }))).rejects.toMatchObject({ code: 'WORKER_FAILED' });
+    await assertCleanAfterFailure();
+  }, 60_000);
+});
+
+describe('M1: idle timeout paused only in blocking stages (real worker thread, short timeouts)', () => {
+  it('a snapshot and an inspection that each block longer than the idle timeout complete; the backup is published', async () => {
+    const r = await createBackup(opts({ workerEntry: faulty('slow-blocking', { blockMs: Math.ceil(2.25 * IDLE) }), idleTimeoutMs: IDLE }));
+    expect(fs.existsSync(r.path)).toBe(true);
+    expect(workLeft()).toEqual([]);
+  }, 60_000);
+
+  it('after the blocking stage the idle timeout is active again: silence in a normal stage -> TIMEOUT idle', async () => {
+    const stages: string[] = [];
+    await expect(createBackup(opts({ workerEntry: faulty('resume-then-hang', { blockMs: Math.ceil(1.75 * IDLE) }), idleTimeoutMs: IDLE, onProgress: (x) => { stages.push(x.stage); } }))).rejects.toMatchObject({ code: 'TIMEOUT', stage: 'idle' });
+    // the idle timeout fired in the normal stage after the block, not during start-up or the blocking stage
+    expect(stages).toContain('encrypt');
+    await assertCleanAfterFailure();
+  }, 60_000);
+
+  it('a worker stuck in a blocking stage is still stopped by the overall timeout (idle paused, overall not)', async () => {
+    const started = Date.now();
+    await expect(createBackup(opts({ workerEntry: faulty('stuck-in-snapshot'), idleTimeoutMs: IDLE, timeoutMs: 4 * IDLE }))).rejects.toMatchObject({ code: 'TIMEOUT', stage: 'overall' });
+    expect(Date.now() - started).toBeLessThan(30_000);
+    await assertCleanAfterFailure();
+  }, 60_000);
+
+  it('cancellation while the worker is blocked in a stage: CANCELLED only after the thread has stopped; clean afterwards', async () => {
+    const ac = new AbortController();
+    const p = createBackup(opts({ workerEntry: faulty('stuck-in-snapshot'), idleTimeoutMs: IDLE, signal: ac.signal, onProgress: (x) => { if (x.stage === 'snapshot') setTimeout(() => ac.abort(), Math.floor((2 * IDLE) / 3)); } }));
+    await expect(p).rejects.toMatchObject({ code: 'CANCELLED' });
     await assertCleanAfterFailure();
   }, 60_000);
 });

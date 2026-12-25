@@ -1,5 +1,5 @@
 /**
- * BrainTech Pharmacy AI - Electron main process.
+ * BrainPharmX - Electron main process.
  *
  * Modes:  standalone  backend on this computer, loopback only
  *         host        backend on this computer, reachable by paired computers on the LAN (HTTPS)
@@ -22,6 +22,8 @@ import { startDiscoveryResponder, discoverHosts } from '../server/lan/discovery'
 import { importLegacyDatabase } from '../server/db/legacyImport';
 
 if (process.env.BRAINTECH_USER_DATA) app.setPath('userData', path.resolve(process.env.BRAINTECH_USER_DATA));
+// The internal app name stays 'BrainTech Pharmacy AI' after the rename to BrainPharmX: Electron derives the
+// userData folder from it (window storage: sign-in, older unsynced offline sales). Visible titles are set below.
 app.setName('BrainTech Pharmacy AI');
 registerAppScheme();
 
@@ -33,6 +35,9 @@ let backend: BackendSupervisor | null = null;
 let discovery: { close: () => void } | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+/** print:html: one job at a time, and an answer even when a printer driver never reports back */
+let printJobRunning = false;
+const PRINT_TIMEOUT_MS = 120_000;
 const conn = new Connection({ renderer: path.join(__dirname, '..', 'dist'), ui: path.join(__dirname, 'ui') });
 
 // ---------------------------------------------------------------------------------------------
@@ -117,7 +122,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    title: 'BrainTech Pharmacy AI',
+    title: 'BrainPharmX',
     backgroundColor: '#0f172a',
     icon: fs.existsSync(path.join(__dirname, 'ui', 'icon.png')) ? path.join(__dirname, 'ui', 'icon.png') : undefined,
     webPreferences: {
@@ -163,7 +168,7 @@ function buildMenu() {
     },
     { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: 'View', submenu: [{ role: 'reload' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
-    { label: 'Help', submenu: [{ label: 'About BrainTech Pharmacy AI', click: () => void dialog.showMessageBox({ title: 'About', message: `BrainTech Pharmacy AI ${app.getVersion()}`, detail: `Mode: ${cfg?.mode ?? 'not set up'}\nData folder: ${dataRoot()}` }) }] },
+    { label: 'Help', submenu: [{ label: 'About BrainPharmX', click: () => void dialog.showMessageBox({ title: 'About', message: `BrainPharmX ${app.getVersion()}`, detail: `Mode: ${cfg?.mode ?? 'not set up'}\nData folder: ${dataRoot()}` }) }] },
   ]));
 }
 
@@ -324,16 +329,24 @@ function registerIpc() {
     return list.map((p) => ({ name: p.name, displayName: p.displayName, isDefault: (p as any).isDefault ?? false }));
   });
   handle('print:html', S.printHtml, async ({ html, printer, silent, landscape, pageSize }) => {
+    // one job at a time: a second request while a job runs is refused (never a duplicate print)
+    if (printJobRunning) return { success: false, failureReason: 'BUSY' };
+    printJobRunning = true;
     // printed in a hidden, sandboxed window with JavaScript disabled
     const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+    let timer: NodeJS.Timeout | undefined;
     try {
       await w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
       const size = pageSize === '80mm' ? { width: 80000, height: 297000 } : pageSize === '58mm' ? { width: 58000, height: 297000 } : pageSize;
       return await new Promise((resolve) => {
+        // a driver that never answers must not leave the caller waiting forever
+        timer = setTimeout(() => resolve({ success: false, failureReason: 'TIMEOUT' }), PRINT_TIMEOUT_MS);
         w.webContents.print({ silent: !!silent, deviceName: printer, landscape: !!landscape, pageSize: size as any, printBackground: true }, (success, failureReason) => resolve({ success, failureReason }));
       });
     } finally {
-      w.destroy();
+      if (timer) clearTimeout(timer);
+      if (!w.isDestroyed()) w.destroy();
+      printJobRunning = false;
     }
   });
 }

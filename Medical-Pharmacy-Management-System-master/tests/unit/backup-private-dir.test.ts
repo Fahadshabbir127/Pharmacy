@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  APPLY_ACL_SCRIPT, READ_ACL_SCRIPT, type AclRunner, aclChildEnv, defaultAclRunner, ensurePrivateDir, isExpectedSddl, powershellPath, verifyPrivateDir,
+  APPLY_ACL_SCRIPT, READ_ACL_SCRIPT, type AclRunner, aclChildEnv, defaultAclRunner, ensurePrivateDir, isExpectedInheritedFileSddl, isExpectedSddl, powershellPath, verifyPrivateDir,
 } from '../../server/backup/privateDir';
 import { BackupError } from '../../server/backup/errors';
 
@@ -27,6 +27,25 @@ describe('SDDL check (independent of PowerShell)', () => {
     expect(isExpectedSddl(GOOD, USER)).toBe(true);
     expect(isExpectedSddl(`D:P(A;CIOI;FA;;;BA)(A;OICI;0x1f01ff;;;S-1-5-18)(A;OICI;FA;;;${USER})`, USER)).toBe(true);
     expect(isExpectedSddl(`D:PAR(A;OICI;FA;;;${USER})(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-5-32-544)`, USER)).toBe(true);
+  });
+
+  it('the built-in Administrator (RID 500) written as the alias LA counts as the user only when the user IS that account', () => {
+    const ADMIN500 = 'S-1-5-21-1111111111-2222222222-3333333333-500';
+    // exactly what Windows reads back after tightening a folder for the built-in Administrator (seen on a CI runner)
+    const tightened = 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)';
+    expect(isExpectedSddl(tightened, ADMIN500)).toBe(true);
+    expect(isExpectedSddl(`D:P(A;OICI;FA;;;${ADMIN500})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`, ADMIN500)).toBe(true);
+    // for any other user, LA is the wrong account: refused
+    expect(isExpectedSddl(tightened, USER)).toBe(false);
+    expect(isExpectedSddl(tightened, 'S-1-5-21-1111111111-2222222222-3333333333-5000')).toBe(false);
+    expect(isExpectedSddl(tightened, 'S-1-5-32-500')).toBe(false);
+    // the alias never relaxes anything else: still exactly three entries, no duplicates, inheritance blocked
+    expect(isExpectedSddl(`D:P(A;OICI;FA;;;LA)(A;OICI;FA;;;${ADMIN500})(A;OICI;FA;;;SY)`, ADMIN500)).toBe(false);
+    expect(isExpectedSddl('D:AI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)', ADMIN500)).toBe(false);
+    expect(isExpectedSddl(`${tightened}(A;OICI;FR;;;WD)`, ADMIN500)).toBe(false);
+    // a file inside the private folder: the inherited form of the same entries
+    expect(isExpectedInheritedFileSddl('D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;LA)', ADMIN500)).toBe(true);
+    expect(isExpectedInheritedFileSddl('D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;LA)', USER)).toBe(false);
   });
 
   it('rejects anything else', () => {

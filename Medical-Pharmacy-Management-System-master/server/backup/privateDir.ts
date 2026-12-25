@@ -23,6 +23,14 @@ export const ACL_TIMEOUT_MS = 15_000;
 const SID_SYSTEM = 'S-1-5-18';
 const SID_ADMINISTRATORS = 'S-1-5-32-544';
 const SDDL_ALIASES: Record<string, string> = { SY: SID_SYSTEM, BA: SID_ADMINISTRATORS };
+/**
+ * Windows writes the local built-in Administrator account (RID 500) as the alias "LA" in an SDDL string, even for an
+ * entry that was set with the account's full SID. "LA" counts as the user only when the user's own SID is a RID-500
+ * account SID; for any other user it stays an unknown entry and the check fails (fail closed).
+ */
+const RID_500_SID = /^S-1-5-21-\d+-\d+-\d+-500$/;
+const aceSid = (raw: string, userSid: string): string =>
+  raw === 'LA' ? (RID_500_SID.test(userSid) ? userSid : 'LA') : (SDDL_ALIASES[raw] ?? raw);
 const SID = /^S-1-\d+(-\d+)+$/;
 
 /**
@@ -137,7 +145,7 @@ export function isExpectedSddl(sddl: string, userSid: string): boolean {
     const fl = (aceFlags.match(/.{2}/g) ?? []).sort().join('');
     if (aceFlags.length !== 4 || fl !== 'CIOI') return false;
     if (rights !== 'FA' && rights.toLowerCase() !== '0x1f01ff') return false;
-    const sid = SDDL_ALIASES[rawSid] ?? rawSid;
+    const sid = aceSid(rawSid, userSid);
     if (!want.has(sid) || seen.has(sid)) return false;
     seen.add(sid);
   }
@@ -165,7 +173,7 @@ export function isExpectedInheritedFileSddl(sddl: string, userSid: string): bool
     const [type, aceFlags, rights, objGuid, inhGuid, rawSid] = parts;
     if (type !== 'A' || objGuid !== '' || inhGuid !== '' || aceFlags !== 'ID') return false;
     if (rights !== 'FA' && rights.toLowerCase() !== '0x1f01ff') return false;
-    const sid = SDDL_ALIASES[rawSid] ?? rawSid;
+    const sid = aceSid(rawSid, userSid);
     if (!want.has(sid) || seen.has(sid)) return false;
     seen.add(sid);
   }

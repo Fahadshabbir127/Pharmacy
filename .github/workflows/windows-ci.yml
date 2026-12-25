@@ -1,0 +1,86 @@
+# Phase 11 (DRAFT): Windows build, tests and packaging. Not yet run: see docs/PHASE11_PACKAGING.md.
+# Runs only by hand or for pull requests; it never publishes a release and never uses real pharmacy data.
+name: windows-ci
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: Medical-Pharmacy-Management-System-master
+
+env:
+  ELECTRON_BUILDER_VERSION: 26.0.12   # pinned; verify it exists before the first run
+  CI: "true"
+
+jobs:
+  test-and-package:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit and characterization tests
+        run: npx vitest run
+
+      - name: Build the desktop runtime
+        run: npm run build:desktop
+
+      - name: Package (NSIS installer and portable, x64)
+        run: npx --yes "electron-builder@$env:ELECTRON_BUILDER_VERSION" --win --x64 --publish never
+
+      - name: Checksums
+        run: |
+          $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.blockmap' }
+          if (-not $files) { throw 'no packaged files found in release/' }
+          $files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Path release/SHA256SUMS.txt -Encoding ascii
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: brainpharmx-windows-x64
+          path: |
+            Medical-Pharmacy-Management-System-master/release/*.exe
+            Medical-Pharmacy-Management-System-master/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  # Electron E2E on Windows is informational until it has run green there once (it has only run on Linux under xvfb).
+  e2e:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - run: npm ci
+      - run: npm run test:e2e

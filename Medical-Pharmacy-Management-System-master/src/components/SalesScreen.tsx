@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 import { useLiveRefresh } from '../lib/useLiveRefresh';
 import { SaleHeader, User } from '../types';
@@ -18,6 +18,10 @@ export const SalesScreen: React.FC<SalesScreenProps> = ({ currentUser, active = 
   const [settings, setSettings] = useState<Record<string, string>>({});
   
   const [filterType, setFilterType] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
+  // the Refresh button: one reload at a time, a visible spin and the time of the last successful reload
+  const refreshingRef = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
@@ -51,10 +55,28 @@ export const SalesScreen: React.FC<SalesScreenProps> = ({ currentUser, active = 
       const data = await api.getFullSalesHistory(startDate || undefined, filterType === 'ALL' ? undefined : endDate);
       setSales(data);
       if (silent) setError('');
+      return true;
     } catch (err: any) {
       if (!silent) setError(err.message || 'Failed to load sales history');
+      return false;
     } finally {
       if (!silent) setLoading(false);
+    }
+  };
+
+  const handleManualRefresh = async () => {
+    if (refreshingRef.current) return; // a reload is already running
+    refreshingRef.current = true;
+    setRefreshing(true);
+    const started = Date.now();
+    try {
+      const ok = await fetchSales();
+      const wait = 400 - (Date.now() - started); // keep the spin visible: the local server answers in milliseconds
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (ok) setRefreshedAt(new Date());
+    } finally {
+      refreshingRef.current = false;
+      setRefreshing(false);
     }
   };
 
@@ -204,12 +226,20 @@ export const SalesScreen: React.FC<SalesScreenProps> = ({ currentUser, active = 
             <span>Print Register</span>
           </button>
           
+          {refreshedAt && (
+            <span data-testid="sales-refreshed-at" className="text-[10px] text-slate-400 shrink-0">
+              Updated {refreshedAt.toLocaleTimeString()}
+            </span>
+          )}
           <button
-            onClick={fetchSales}
-            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            aria-label="Refresh sales register"
+            aria-busy={refreshing}
+            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition disabled:opacity-60"
             title="Refresh"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>

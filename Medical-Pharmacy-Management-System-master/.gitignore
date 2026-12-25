@@ -13,3 +13,6 @@ tests/.fixtures/
 
 # desktop build output and E2E artifacts
 dist-electron/
+
+# Phase 11 packaging output (electron-builder)
+release/
