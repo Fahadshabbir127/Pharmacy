@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -279,7 +279,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -525,7 +525,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -773,7 +773,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -933,7 +933,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '384c8acb4f3ceb97f0c6f184e47b36e2d188671c89813cba980872f6161379d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1250,6 +1250,20 @@ jobs:
 #   }
 #   return $out
 # }
+# # The product's uninstall entry. electron-builder.yml does not set nsis.uninstallDisplayName, and electron-builder's
+# # documented default is "${productName} ${version}" (Stage 2 run 51786556552 found no entry named exactly
+# # "BrainPharmX"). Accepted: exactly "BrainPharmX", or "BrainPharmX" + one space + a strict x.y.z version.
+# # Anchored and case-sensitive (\z, not $: in .NET, $ also matches before a trailing newline).
+# $BPX_PRODUCT_NAME_RX = '^BrainPharmX( ([0-9]+\.[0-9]+\.[0-9]+))?\z'
+# # Name only: used by the clean-VM guard, so that any leftover product entry is caught whatever its version.
+# function Test-BpxProductName([string]$Name) { return [bool]($Name -cmatch $BPX_PRODUCT_NAME_RX) }
+# # Name and version: a version in the name must equal the entry's DisplayVersion (used for the new install's entry).
+# function Test-BpxProductEntry($Key) {
+#   $m = [regex]::Match([string]$Key.DisplayName, $BPX_PRODUCT_NAME_RX)
+#   if (-not $m.Success) { return $false }
+#   if ($m.Groups[2].Success -and $m.Groups[2].Value -ne [string]$Key.DisplayVersion) { return $false }
+#   return $true
+# }
 # function Invoke-BpxGuard([switch]$CleanVm) {
 #   if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) {
 #     Set-BpxResult G1 'FAIL' 'NOT_GITHUB_HOSTED'; throw 'G1: this workflow runs only on GitHub-hosted runners'
@@ -1260,7 +1274,7 @@ jobs:
 #   foreach ($p in @((Join-Path $env:ProgramData 'BrainTechPharmacyAI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'))) {
 #     if (Test-Path -LiteralPath $p) { $hits += 'DATA' }
 #   }
-#   if (@(Get-BpxUninstallKeys | Where-Object { $_.DisplayName -eq 'BrainPharmX' }).Count) { $hits += 'UNINSTALL_ENTRY' }
+#   if (@(Get-BpxUninstallKeys | Where-Object { Test-BpxProductName $_.DisplayName }).Count) { $hits += 'UNINSTALL_ENTRY' }
 #   if (@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'BrainPharmX*' }).Count) { $hits += 'PROCESS' }
 #   if ($hits) { Set-BpxResult G2 'FAIL' ('PREEXISTING_' + ((@($hits) | Select-Object -Unique) -join '_')); throw 'G2: the VM is not clean' }
 #   Set-BpxResult G2 'PASS'
@@ -1859,7 +1873,11 @@ jobs:
 #     return @{ Ok = $false; Code = 'INSTALLER_NOT_SILENT' }
 #   }
 #   if ($p.ExitCode -ne 0) { return @{ Ok = $false; Code = "INSTALLER_EXIT_$($p.ExitCode)" } }
-#   $new = @(Get-BpxUninstallKeys | Where-Object { $keysBefore -notcontains $_.Id -and $_.DisplayName -eq 'BrainPharmX' })
+#   $created = @(Get-BpxUninstallKeys | Where-Object { $keysBefore -notcontains $_.Id })
+#   # diagnosis: only the display names of the uninstall entries this install created (no other registry data)
+#   $names = @($created | ForEach-Object { $n = ([string]$_.DisplayName -replace '[\x00-\x1f\x7f]', '?'); if ($n.Length -gt 80) { $n.Substring(0, 80) } else { $n } })
+#   Write-Host ("uninstall entries created by the install: {0}{1}" -f $created.Count, $(if ($names.Count) { ' -> ' + (($names | ForEach-Object { "'$_'" }) -join ', ') } else { '' }))
+#   $new = @($created | Where-Object { Test-BpxProductEntry $_ })
 #   $lnk = @(Get-BpxShortcuts | Where-Object { $lnkBefore -notcontains $_.Path })
 #   $r = @{ Ok = $true; Code = ''; Entry = $null; Folder = ''; Exe = ''; NewShortcuts = $lnk; NewKeys = $new }
 #   if ($new.Count -eq 1) {
