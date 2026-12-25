@@ -1,0 +1,1918 @@
+# BrainPharmX Stage 2 Windows EXE verification. Started by hand only (workflow_dispatch); GitHub-hosted runners only.
+# Each job runs on its own new Windows Server 2022 VM, verifies the approved artifact (run 51739169833, commit 32535ba)
+# itself before running either EXE, uses only disposable test data on that VM, and uploads nothing. Results are
+# PASS / FAIL / UNSUPPORTED / FINDING / BLOCKED codes; the "report" job combines them. Results apply to Windows Server
+# 2022 only: they do not prove behaviour on Windows 10/11, real printers, scanners, cameras or a two-PC network.
+# The harness library (PowerShell) is stored once, at the end of this file between the BPXLIB markers; every job loads
+# it from this same file at the run's commit and checks its SHA-256 before using it.
+name: windows-exe-verify-stage2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-exe-verify-stage2
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  verify-artifact:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults
+  installer:
+    needs: [verify-artifact]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1, G2 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard -CleanVm
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: Check out the test code (no credentials kept)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - name: "npm ci (lockfile only)"
+        run: |
+          Set-Location Medical-Pharmacy-Management-System-master
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: "K1-K3 capability self-tests (runner temporary folders only)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxCapabilityTests
+      - name: "Test credentials (generated and masked)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Add-BpxSecretEnv BPX_ADMIN_PASSWORD (New-BpxSecret)
+          Add-BpxSecretEnv BPX_BACKUP_PASSWORD (New-BpxSecret)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_ADMIN_USER=stage2owner'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_STORE=BrainPharmX Stage Two Test'
+      - name: "I01-I06 silent install and layout"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $r = Install-Bpx
+          if (-not $r.Ok) { Set-BpxResult I01 'FAIL' $r.Code; Set-BpxBlocked I01; Set-BpxDependents @('I02', 'I03', 'I04', 'I05', 'I06') 'BLOCKED' 'I01'; exit 0 }
+          Set-BpxResult I01 'PASS'
+          $c = Get-BpxLayoutChecks $r
+          foreach ($id in $c.Keys) { Set-BpxResult $id $c[$id].S $c[$id].C }
+          foreach ($id in @('I02', 'I03')) { if ((Get-BpxResult $id) -like 'FAIL*') { Set-BpxBlocked $id; break } }
+          Set-BpxDependents @('I02', 'I03', 'I04', 'I05', 'I06') 'BLOCKED' (Get-BpxBlocked)
+          @{ Entry = $r.Entry; Folder = $r.Folder; Exe = $r.Exe; NewShortcuts = $r.NewShortcuts } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Encoding utf8
+      - name: "I07-I12 first launch (UI), then the shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $ui = @('I07', 'I08', 'I09', 'I10', 'I11', 'I12')
+          if (Get-BpxBlocked) { Set-BpxDependents $ui 'BLOCKED' (Get-BpxBlocked); exit 0 }
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/installer.e2e.ts' @{ BPX_PHASE = 'first'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9339'; BPX_DATA_ROOT = $root } 'installer-first'
+          $map = Get-BpxVitestMap $json
+          $probe = Get-BpxProbe 'installer'
+          if ($probe.Ok) { Set-BpxResult I07 'PASS' $probe.Mode } elseif ($null -eq $map) { Set-BpxResult I07 'FAIL' 'JOB_DID_NOT_COMPLETE' } else { Set-BpxResult I07 'UNSUPPORTED' $probe.Reason }
+          if ((Set-BpxFromVitest $map 'I08' $probe.Ok $probe.Reason) -eq 'passed') { $l = Test-BpxLoggedDataFolder $root; if ($l -ne 'OK') { Set-BpxResult I08 'FAIL' $l } }
+          foreach ($id in @('I09', 'I10', 'I11')) { [void](Set-BpxFromVitest $map $id $probe.Ok $probe.Reason) }
+          $sd = Invoke-BpxShutdownProof $probe.Mode (Join-Path $root 'data\pharmacy.sqlite')
+          if ($sd -eq 'OK') { Set-BpxResult I12 'PASS' } else { Set-BpxResult I12 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked I12 }
+      - name: "I13 restart (UI), then the shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if (-not (Test-BpxProceed 'I13')) { exit 0 }
+          $probe = Get-BpxProbe 'installer'
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $db = Join-Path $root 'data\pharmacy.sqlite'
+          if (-not $probe.Ok) { Set-BpxResult I13 'UNSUPPORTED' $probe.Reason; exit 0 }
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/installer.e2e.ts' @{ BPX_PHASE = 'restart'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9339'; BPX_DATA_ROOT = $root } 'installer-restart'
+          $st = Set-BpxFromVitest (Get-BpxVitestMap $json) 'I13' $true 'NOT_RUN'
+          $att = Read-BpxRecord 'attach-restart'
+          if ($att -and -not [bool](Get-Prop $att 'ok')) { Set-BpxResult I13 'FAIL' 'CONTROL_LOST'; Set-BpxBlocked I13; exit 0 }
+          $sd = Invoke-BpxShutdownProof $probe.Mode $db
+          if ($sd -ne 'OK') { Set-BpxResult I13 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked I13 }
+      - name: "I14-I17 data manifest, uninstall, data preserved"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $ids = @('I14', 'I15', 'I16', 'I17')
+          if (Get-BpxBlocked) { Set-BpxDependents $ids 'BLOCKED' (Get-BpxBlocked); exit 0 }
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $db = Join-Path $root 'data\pharmacy.sqlite'
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'))
+          $sd = Confirm-BpxShutdown $db
+          if ($sd -ne 'OK') { Set-BpxResult I14 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked I14; Set-BpxDependents $ids 'BLOCKED' 'I14'; exit 0 }
+          $pre = New-BpxSnapshot $roots (Get-BpxKeyPaths $root)
+          Save-BpxSnapshot $pre 'pre-uninstall'
+          $gaps = @(Get-BpxSnapshotGaps $pre)
+          if ($gaps.Count) {
+            if (-not (Test-BpxAdminEnabled)) { Set-BpxResult I14 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' } else { Set-BpxResult I14 'FAIL' 'SNAPSHOT_INDETERMINATE' }
+            Write-BpxDiffSummary @($gaps | ForEach-Object { [pscustomobject]@{ Path = $_.Path; Kind = $_.Status; Fields = '' } }) 'Unreadable entries before uninstall' $root
+            Set-BpxBlocked I14; Set-BpxDependents $ids 'BLOCKED' 'I14'; exit 0
+          }
+          Set-BpxResult I14 'PASS'
+          $cmd = Get-BpxUninstallCommand $inst.Entry $inst.Folder
+          if (-not $cmd.Ok) { Set-BpxResult I15 'FAIL' $cmd.Code; Set-BpxBlocked I15; Set-BpxDependents $ids 'BLOCKED' 'I15'; exit 0 }
+          Set-BpxResult I15 'PASS'
+          $u = Invoke-BpxUninstall $cmd $inst.Entry $inst.Folder @($inst.NewShortcuts)
+          if ($u -ne 'OK') { Set-BpxResult I16 'FAIL' $u; Set-BpxBlocked I16; Set-BpxDependents $ids 'BLOCKED' 'I16'; exit 0 }
+          Set-BpxResult I16 'PASS'
+          $post = New-BpxSnapshot $roots (Get-BpxKeyPaths $root)
+          Save-BpxSnapshot $post 'post-uninstall'
+          $d = @(Compare-BpxSnapshot $pre $post)
+          $v = Get-BpxUnchangedVerdict $d 'DATA_CHANGED_BY_UNINSTALL'
+          Set-BpxResult I17 $v.Status $v.Code
+          Write-BpxDiffSummary $d 'Data folder before vs after uninstall' $root
+      - name: "I18 reinstall"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if (-not (Test-BpxProceed 'I18')) { exit 0 }
+          $r = Install-Bpx
+          if (-not $r.Ok) { Set-BpxResult I18 'FAIL' $r.Code; Set-BpxBlocked I18; exit 0 }
+          $c = Get-BpxLayoutChecks $r
+          $bad = @($c.Keys | Where-Object { $c[$_].S -eq 'FAIL' })
+          if ($bad.Count -or $c.Count -lt 5) { Set-BpxResult I18 'FAIL' ("LAYOUT_" + $(if ($bad.Count) { $bad[0] } else { 'INCOMPLETE' })); Set-BpxBlocked I18; exit 0 }
+          Set-BpxResult I18 'PASS'
+          @{ Entry = $r.Entry; Folder = $r.Folder; Exe = $r.Exe; NewShortcuts = $r.NewShortcuts } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $BPXDIR 'install2.json') -Encoding utf8
+      - name: "I19 reinstall (UI), then the shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if (-not (Test-BpxProceed 'I19')) { exit 0 }
+          $probe = Get-BpxProbe 'installer'
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $db = Join-Path $root 'data\pharmacy.sqlite'
+          if (-not $probe.Ok) { Set-BpxResult I19 'UNSUPPORTED' $probe.Reason; exit 0 }
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install2.json') -Raw | ConvertFrom-Json
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/installer.e2e.ts' @{ BPX_PHASE = 'reinstall'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9339'; BPX_DATA_ROOT = $root } 'installer-reinstall'
+          $st = Set-BpxFromVitest (Get-BpxVitestMap $json) 'I19' $true 'NOT_RUN'
+          $att = Read-BpxRecord 'attach-reinstall'
+          if ($att -and -not [bool](Get-Prop $att 'ok')) { Set-BpxResult I19 'FAIL' 'CONTROL_LOST'; Set-BpxBlocked I19; exit 0 }
+          $sd = Invoke-BpxShutdownProof $probe.Mode $db
+          if ($sd -ne 'OK') { Set-BpxResult I19 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked I19 }
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults
+  permissions-pre-backup:
+    needs: [verify-artifact]
+    runs-on: windows-2022
+    timeout-minutes: 40
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1, G2 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard -CleanVm
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: Check out the test code (no credentials kept)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - name: "npm ci (lockfile only)"
+        run: |
+          Set-Location Medical-Pharmacy-Management-System-master
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: "K1-K3 capability self-tests (runner temporary folders only)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxCapabilityTests
+      - name: "Test credentials (generated and masked)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Add-BpxSecretEnv BPX_ADMIN_PASSWORD (New-BpxSecret)
+          Add-BpxSecretEnv BPX_BACKUP_PASSWORD (New-BpxSecret)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_ADMIN_USER=stage2owner'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_STORE=BrainPharmX Stage Two Test'
+          Add-BpxSecretEnv BPX_SECOND_PASSWORD (New-BpxSecret)
+      - name: "PI install; P01 administrator setup (UI); P03 shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = @('PI', 'P01', 'P03', 'P00', 'PH2', 'PH1', 'A', 'B1', 'B2', 'B3', 'B4', 'B5', 'P05', 'C', 'D', 'E1', 'E2', 'Z')
+          Set-Content -LiteralPath (Join-Path $BPXDIR 'perm-ids.txt') -Value ($all -join ',')
+          $r = Install-Bpx
+          if (-not $r.Ok) { Set-BpxResult PI 'FINDING' "INSTALL_$($r.Code)"; Set-BpxDependents $all 'UNSUPPORTED' 'PRECONDITION_PI'; exit 0 }
+          $c = Get-BpxLayoutChecks $r
+          if ($c.Contains('I03') -and $c.I03.S -eq 'PASS') { Set-BpxResult PI 'PASS' } else { Set-BpxResult PI 'FINDING' 'INSTALL_LAYOUT'; Set-BpxDependents $all 'UNSUPPORTED' 'PRECONDITION_PI'; exit 0 }
+          @{ Exe = $r.Exe } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Encoding utf8
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/permissions-ui.e2e.ts' @{ BPX_PHASE = 'admin'; BPX_LEG = 'pre'; BPX_EXE = $r.Exe; BPX_CDP_PORT = '9341'; BPX_DATA_ROOT = $root } 'perm-admin'
+          $map = Get-BpxVitestMap $json
+          $probe = Get-BpxProbe 'perm-admin'
+          [void](Set-BpxFromVitest $map 'P01' $probe.Ok $probe.Reason 'FINDING' 'ADMIN_SETUP_FAILED')
+
+          $sd = Invoke-BpxShutdownProof $probe.Mode (Join-Path $root 'data\pharmacy.sqlite')
+          if ($sd -ne 'OK') { Set-BpxResult P03 'FINDING' "ADMIN_SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxDependents $all 'UNSUPPORTED' 'UNSAFE_STATE'; exit 0 }
+          Set-BpxResult P03 'PASS'
+          foreach ($p in @('P01', 'P02')) { $v = Get-BpxResult $p; if ($v -and $v -ne 'PASS') { Set-BpxDependents $all 'UNSUPPORTED' "PRECONDITION_$p"; exit 0 } }
+      - name: "P00 snapshot capability, ACL records, S1, PH2"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = (Get-Content -LiteralPath (Join-Path $BPXDIR 'perm-ids.txt') -Raw).Trim() -split ','
+          if ((Get-BpxResult 'P03') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          if (Test-BpxAdminEnabled) { Set-BpxResult P00 'PASS' } else { Set-BpxResult P00 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' }
+          foreach ($p in @($root, "$root\data", "$root\data\pharmacy.sqlite", "$root\certs", "$root\logs", "$root\config.json", "$root\data\backups", "$root\data\backups\.work", "$root\data\backups\encrypted")) {
+            if (Test-Path -LiteralPath $p) { icacls $p 2>&1 | Out-File -LiteralPath (Join-Path $BPXDIR 'acl-records.txt') -Append -Encoding utf8 }
+          }
+          $keys = @(Get-BpxKeyPaths $root) + @('C:\Users\bpxtestB\AppData\Local\BrainTechPharmacyAI', 'C:\Users\bpxtestB\AppData\Roaming\BrainTech Pharmacy AI')
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'))
+          $keys | Set-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt') -Encoding utf8
+          $s1 = New-BpxSnapshot $roots $keys
+          Save-BpxSnapshot $s1 'S1'
+          $gaps = @(Get-BpxSnapshotGaps $s1)
+          if (-not $gaps.Count) { Set-BpxResult PH2 'PASS' } elseif ((Get-BpxResult 'P00') -ne 'PASS') { Set-BpxResult PH2 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' } else { Set-BpxResult PH2 'FAIL' 'SNAPSHOT_INDETERMINATE' }
+      - name: "PH1 throw-away standard account; A, B1-B5 harness checks as that account"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          try {
+            $sec = ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force
+            New-LocalUser -Name 'bpxtestB' -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Stage 2 throw-away test account' | Out-Null
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member 'bpxtestB'
+            if (@(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\bpxtestB' }).Count) { throw 'the test account must not be an administrator' }
+            Set-BpxResult PH1 'PASS'
+          } catch { Set-BpxResult PH1 'FAIL' 'ACCOUNT_NOT_CREATED'; Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5', 'P05', 'C', 'D', 'E1', 'E2', 'E3', 'Z') 'UNSUPPORTED' 'PRECONDITION_PH1'; exit 0 }
+          $bdir = Join-Path $BPXDIR 'second'
+          New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+          icacls $bdir /grant 'bpxtestB:(OI)(CI)M' | Out-Null # the harness's own exchange folder only
+          $script = Join-Path $bdir 'checks.ps1'
+          Set-Content -LiteralPath $script -Encoding utf8 -Value @'
+          param([string]$Root, [string]$Out)
+          $ErrorActionPreference = 'Stop'
+          $r = [ordered]@{}
+          function Probe([string]$Id, [scriptblock]$S) {
+            try { $r[$Id] = & $S }
+            catch [System.Management.Automation.ItemNotFoundException] { $r[$Id] = 'ABSENT' }
+            catch [UnauthorizedAccessException] { $r[$Id] = 'DENIED' }
+            catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $r[$Id] = $(if ($e -is [UnauthorizedAccessException]) { 'DENIED' } elseif ($e -is [System.IO.DirectoryNotFoundException] -or $e -is [System.IO.FileNotFoundException]) { 'ABSENT' } else { 'ERROR_' + $e.GetType().Name }) }
+          }
+          function TempCycle([string]$Dir) {
+            $f = Join-Path $Dir ('.bpx-harness-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [IO.File]::WriteAllBytes($f, [byte[]]@())
+            try { [IO.File]::Delete($f) } catch { return 'CREATED_NOT_DELETED' }
+            return 'ALLOWED'
+          }
+          $data = Join-Path $Root 'data'
+          Probe 'A' { TempCycle $Root }
+          Probe 'B1' { [void](Get-ChildItem -LiteralPath $Root -Force -ErrorAction Stop); [void](Get-ChildItem -LiteralPath $data -Force -ErrorAction Stop); 'ALLOWED' }
+          Probe 'B2' { $s = [IO.File]::Open((Join-Path $data 'pharmacy.sqlite'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite); $s.Dispose(); 'ALLOWED' }
+          Probe 'B3' { TempCycle $data }
+          Probe 'B4' { [void](Get-Item -LiteralPath (Join-Path $data 'backups') -Force -ErrorAction Stop); [void](Get-ChildItem -LiteralPath (Join-Path $data 'backups') -Force -ErrorAction Stop); 'ALLOWED' }
+          Probe 'B5' { [void](Get-ChildItem -LiteralPath (Join-Path $data 'backups\.work') -Force -ErrorAction Stop); 'ALLOWED' }
+          $r | ConvertTo-Json | Set-Content -LiteralPath $Out -Encoding utf8
+          '@
+          $out = Join-Path $bdir 'checks.json'
+          $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          try {
+            $p = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $script, '-Root', $root, '-Out', $out) -Credential $cred -LoadUserProfile -WorkingDirectory $bdir -PassThru -Wait
+          } catch { Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5') 'UNSUPPORTED' 'RUN_AS_SECOND_USER_UNAVAILABLE'; exit 0 }
+          if (-not (Test-Path -LiteralPath $out)) { Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5') 'UNSUPPORTED' 'SECOND_USER_NO_RESULT'; exit 0 }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          foreach ($id in @('A', 'B1', 'B2', 'B3', 'B4', 'B5')) { $v = [string](Get-Prop $j $id); if ($v) { Set-BpxResult $id 'FINDING' $v } else { Set-BpxResult $id 'UNSUPPORTED' 'SECOND_USER_NO_RESULT' } }
+      - name: "S2, P05 (the harness changed nothing)"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $keys = @(Get-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt'))
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'))
+          $s1 = Read-BpxSnapshot 'S1'
+          $s2 = New-BpxSnapshot $roots $keys
+          Save-BpxSnapshot $s2 'S2'
+          if ((Test-BpxLoggedDataFolder $root) -ne 'OK') { Set-BpxResult P05 'FAIL' 'HARNESS_PRECONDITION'; exit 0 }
+          $exempt = @()
+          if ((Get-BpxResult 'A') -eq 'FINDING:ALLOWED') { $exempt += (ConvertTo-BpxCanon $root) }
+          if ((Get-BpxResult 'B3') -eq 'FINDING:ALLOWED') { $exempt += (ConvertTo-BpxCanon (Join-Path $root 'data')) }
+          if (@($s2.Keys | Where-Object { $_ -match '\\\.BPX-HARNESS-[0-9A-F]{32}\.TMP$' }).Count) { Set-BpxResult P05 'FAIL' 'HARNESS_MUTATION_TEMP_FILE_LEFT'; exit 0 }
+          $d = @(Compare-BpxSnapshot $s1 $s2 $exempt)
+          Write-BpxDiffSummary $d 'S1 vs S2 (harness checks only)' $root
+          if ((Get-BpxResult 'P00') -ne 'PASS') { Set-BpxResult P05 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN'; exit 0 }
+          if (@($d | Where-Object { $_.Fields -match 'READ_STATUS_CHANGED' }).Count) { Set-BpxResult P05 'FAIL' 'HARNESS_MUTATION_SUSPECTED'; exit 0 }
+          $v = Get-BpxUnchangedVerdict $d 'HARNESS_MUTATION' -AllowExpectedHarness
+          Set-BpxResult P05 $v.Status $v.Code
+      - name: "C, D, E: the app as the second account (the last step that can change anything)"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $ids = @('C', 'D', 'E1', 'E2')
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          try { $p = Start-Process -FilePath $inst.Exe -ArgumentList '--remote-debugging-port=9342' -Credential $cred -LoadUserProfile -PassThru }
+          catch { Set-BpxDependents $ids 'UNSUPPORTED' 'OTHER_USER_NO_DESKTOP'; exit 0 }
+          Start-Sleep -Seconds 20
+          $mine = @(Get-CimInstance Win32_Process -Filter "Name='BrainPharmX.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'bpxtestB' })
+          if (-not $mine.Count) { Set-BpxResult C 'FINDING' 'NOT_STARTED'; Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'APP_NOT_STARTED' }
+          else {
+            Set-BpxResult C 'FINDING' 'STARTED'
+            $json = Invoke-BpxVitest 'tests/e2e-packaged/permissions-ui.e2e.ts' @{ BPX_PHASE = 'second'; BPX_LEG = 'pre'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9342'; BPX_DATA_ROOT = (Join-Path $env:ProgramData 'BrainTechPharmacyAI') } 'perm-second'
+            $rec = Read-BpxRecord 'second-pre'
+            if (-not $rec) { Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'NO_RESULT' }
+            else {
+              if ([string](Get-Prop $rec 'connect') -ne 'CDP') { Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' ([string](Get-Prop $rec 'connect')) }
+              else {
+                foreach ($pair in @(@('D', 'd'), @('E1', 'e1'), @('E2', 'e2'))) {
+                  $v = [string](Get-Prop $rec $pair[1])
+                  if (-not $v -or $v -eq 'UNSUPPORTED') { Set-BpxResult $pair[0] 'UNSUPPORTED' 'NOT_REACHED' } else { Set-BpxResult $pair[0] 'FINDING' $v }
+                }
+              }
+            }
+          }
+          # end the second account's app (allowed only here: nothing that can change data runs after this step)
+          foreach ($x in @(Get-BpxProcs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
+          $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and @(Get-BpxProcs).Count) { Start-Sleep -Milliseconds 500 }
+      - name: "S3, Z: changes made while the second account's app ran"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $keys = @(Get-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt'))
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), 'C:\Users\bpxtestB\AppData\Local\BrainTechPharmacyAI', 'C:\Users\bpxtestB\AppData\Roaming\BrainTech Pharmacy AI')
+          $s2 = Read-BpxSnapshot 'S2'
+          $s3 = New-BpxSnapshot $roots $keys
+          $d = @(Compare-BpxSnapshot $s2 $s3)
+          Write-BpxDiffSummary $d 'S2 vs S3 (while the second account''s app ran)' $root
+          if ((Get-BpxResult 'P05') -ne 'PASS') { Set-BpxResult Z 'UNSUPPORTED' 'BASELINE_INDETERMINATE'; exit 0 }
+          $keyC = @($keys | ForEach-Object { ConvertTo-BpxCanon $_ })
+          $logsC = (ConvertTo-BpxCanon (Join-Path $root 'logs')) + '\'
+          $backupsC = (ConvertTo-BpxCanon (Join-Path $root 'data\backups')) + '\'
+          $key = @($d | Where-Object { $keyC -contains $_.Path -or $_.Path.StartsWith($backupsC) })
+          $logs = @($d | Where-Object { $_.Path.StartsWith($logsC) })
+          $ind = @($d | Where-Object { $_.Kind -eq 'INDETERMINATE' })
+          if (-not $d.Count) { Set-BpxResult Z 'FINDING' 'NO_CHANGES' }
+          else { Set-BpxResult Z 'FINDING' ("KEY_{0}_LOGS_{1}_OTHER_{2}_INDETERMINATE_{3}" -f $key.Count, $logs.Count, ($d.Count - $key.Count - $logs.Count), $ind.Count) }
+      - name: "Fill unset diagnostic IDs"
+        if: always()
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $f = Join-Path $BPXDIR 'perm-ids.txt'
+          if (Test-Path -LiteralPath $f) { Set-BpxDependents ((Get-Content -LiteralPath $f -Raw).Trim() -split ',') 'UNSUPPORTED' 'NOT_REACHED' }
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults -HarnessIds @('G1', 'G2', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'PH1', 'PH2', 'P05')
+  permissions-post-backup:
+    needs: [verify-artifact]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1, G2 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard -CleanVm
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: Check out the test code (no credentials kept)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - name: "npm ci (lockfile only)"
+        run: |
+          Set-Location Medical-Pharmacy-Management-System-master
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: "K1-K3 capability self-tests (runner temporary folders only)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxCapabilityTests
+      - name: "Test credentials (generated and masked)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Add-BpxSecretEnv BPX_ADMIN_PASSWORD (New-BpxSecret)
+          Add-BpxSecretEnv BPX_BACKUP_PASSWORD (New-BpxSecret)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_ADMIN_USER=stage2owner'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_STORE=BrainPharmX Stage Two Test'
+          Add-BpxSecretEnv BPX_SECOND_PASSWORD (New-BpxSecret)
+      - name: "PI install; P01, P02 administrator setup (UI); P03 shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = @('PI', 'P01', 'P02', 'P03', 'P00', 'PH2', 'PH1', 'A', 'B1', 'B2', 'B3', 'B4', 'B5', 'P05', 'C', 'D', 'E1', 'E2', 'E3', 'Z')
+          Set-Content -LiteralPath (Join-Path $BPXDIR 'perm-ids.txt') -Value ($all -join ',')
+          $r = Install-Bpx
+          if (-not $r.Ok) { Set-BpxResult PI 'FINDING' "INSTALL_$($r.Code)"; Set-BpxDependents $all 'UNSUPPORTED' 'PRECONDITION_PI'; exit 0 }
+          $c = Get-BpxLayoutChecks $r
+          if ($c.Contains('I03') -and $c.I03.S -eq 'PASS') { Set-BpxResult PI 'PASS' } else { Set-BpxResult PI 'FINDING' 'INSTALL_LAYOUT'; Set-BpxDependents $all 'UNSUPPORTED' 'PRECONDITION_PI'; exit 0 }
+          @{ Exe = $r.Exe } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Encoding utf8
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/permissions-ui.e2e.ts' @{ BPX_PHASE = 'admin'; BPX_LEG = 'post'; BPX_EXE = $r.Exe; BPX_CDP_PORT = '9341'; BPX_DATA_ROOT = $root } 'perm-admin'
+          $map = Get-BpxVitestMap $json
+          $probe = Get-BpxProbe 'perm-admin'
+          [void](Set-BpxFromVitest $map 'P01' $probe.Ok $probe.Reason 'FINDING' 'ADMIN_SETUP_FAILED')
+
+          if ((Get-BpxResult 'P01') -eq 'PASS') { [void](Set-BpxFromVitest $map 'P02' $probe.Ok $probe.Reason 'FINDING' 'ADMIN_BACKUP_FAILED') } else { Set-BpxResult P02 'UNSUPPORTED' 'PRECONDITION_P01' }
+
+          $sd = Invoke-BpxShutdownProof $probe.Mode (Join-Path $root 'data\pharmacy.sqlite')
+          if ($sd -ne 'OK') { Set-BpxResult P03 'FINDING' "ADMIN_SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxDependents $all 'UNSUPPORTED' 'UNSAFE_STATE'; exit 0 }
+          Set-BpxResult P03 'PASS'
+          foreach ($p in @('P01', 'P02')) { $v = Get-BpxResult $p; if ($v -and $v -ne 'PASS') { Set-BpxDependents $all 'UNSUPPORTED' "PRECONDITION_$p"; exit 0 } }
+      - name: "P00 snapshot capability, ACL records, S1, PH2"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = (Get-Content -LiteralPath (Join-Path $BPXDIR 'perm-ids.txt') -Raw).Trim() -split ','
+          if ((Get-BpxResult 'P03') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          if (Test-BpxAdminEnabled) { Set-BpxResult P00 'PASS' } else { Set-BpxResult P00 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' }
+          foreach ($p in @($root, "$root\data", "$root\data\pharmacy.sqlite", "$root\certs", "$root\logs", "$root\config.json", "$root\data\backups", "$root\data\backups\.work", "$root\data\backups\encrypted")) {
+            if (Test-Path -LiteralPath $p) { icacls $p 2>&1 | Out-File -LiteralPath (Join-Path $BPXDIR 'acl-records.txt') -Append -Encoding utf8 }
+          }
+          $keys = @(Get-BpxKeyPaths $root) + @('C:\Users\bpxtestB\AppData\Local\BrainTechPharmacyAI', 'C:\Users\bpxtestB\AppData\Roaming\BrainTech Pharmacy AI')
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'))
+          $keys | Set-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt') -Encoding utf8
+          $s1 = New-BpxSnapshot $roots $keys
+          Save-BpxSnapshot $s1 'S1'
+          $gaps = @(Get-BpxSnapshotGaps $s1)
+          if (-not $gaps.Count) { Set-BpxResult PH2 'PASS' } elseif ((Get-BpxResult 'P00') -ne 'PASS') { Set-BpxResult PH2 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' } else { Set-BpxResult PH2 'FAIL' 'SNAPSHOT_INDETERMINATE' }
+      - name: "PH1 throw-away standard account; A, B1-B5 harness checks as that account"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          try {
+            $sec = ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force
+            New-LocalUser -Name 'bpxtestB' -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Stage 2 throw-away test account' | Out-Null
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member 'bpxtestB'
+            if (@(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\bpxtestB' }).Count) { throw 'the test account must not be an administrator' }
+            Set-BpxResult PH1 'PASS'
+          } catch { Set-BpxResult PH1 'FAIL' 'ACCOUNT_NOT_CREATED'; Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5', 'P05', 'C', 'D', 'E1', 'E2', 'E3', 'Z') 'UNSUPPORTED' 'PRECONDITION_PH1'; exit 0 }
+          $bdir = Join-Path $BPXDIR 'second'
+          New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+          icacls $bdir /grant 'bpxtestB:(OI)(CI)M' | Out-Null # the harness's own exchange folder only
+          $script = Join-Path $bdir 'checks.ps1'
+          Set-Content -LiteralPath $script -Encoding utf8 -Value @'
+          param([string]$Root, [string]$Out)
+          $ErrorActionPreference = 'Stop'
+          $r = [ordered]@{}
+          function Probe([string]$Id, [scriptblock]$S) {
+            try { $r[$Id] = & $S }
+            catch [System.Management.Automation.ItemNotFoundException] { $r[$Id] = 'ABSENT' }
+            catch [UnauthorizedAccessException] { $r[$Id] = 'DENIED' }
+            catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $r[$Id] = $(if ($e -is [UnauthorizedAccessException]) { 'DENIED' } elseif ($e -is [System.IO.DirectoryNotFoundException] -or $e -is [System.IO.FileNotFoundException]) { 'ABSENT' } else { 'ERROR_' + $e.GetType().Name }) }
+          }
+          function TempCycle([string]$Dir) {
+            $f = Join-Path $Dir ('.bpx-harness-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [IO.File]::WriteAllBytes($f, [byte[]]@())
+            try { [IO.File]::Delete($f) } catch { return 'CREATED_NOT_DELETED' }
+            return 'ALLOWED'
+          }
+          $data = Join-Path $Root 'data'
+          Probe 'A' { TempCycle $Root }
+          Probe 'B1' { [void](Get-ChildItem -LiteralPath $Root -Force -ErrorAction Stop); [void](Get-ChildItem -LiteralPath $data -Force -ErrorAction Stop); 'ALLOWED' }
+          Probe 'B2' { $s = [IO.File]::Open((Join-Path $data 'pharmacy.sqlite'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite); $s.Dispose(); 'ALLOWED' }
+          Probe 'B3' { TempCycle $data }
+          Probe 'B4' { [void](Get-Item -LiteralPath (Join-Path $data 'backups') -Force -ErrorAction Stop); [void](Get-ChildItem -LiteralPath (Join-Path $data 'backups') -Force -ErrorAction Stop); 'ALLOWED' }
+          Probe 'B5' { [void](Get-ChildItem -LiteralPath (Join-Path $data 'backups\.work') -Force -ErrorAction Stop); 'ALLOWED' }
+          $r | ConvertTo-Json | Set-Content -LiteralPath $Out -Encoding utf8
+          '@
+          $out = Join-Path $bdir 'checks.json'
+          $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          try {
+            $p = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $script, '-Root', $root, '-Out', $out) -Credential $cred -LoadUserProfile -WorkingDirectory $bdir -PassThru -Wait
+          } catch { Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5') 'UNSUPPORTED' 'RUN_AS_SECOND_USER_UNAVAILABLE'; exit 0 }
+          if (-not (Test-Path -LiteralPath $out)) { Set-BpxDependents @('A', 'B1', 'B2', 'B3', 'B4', 'B5') 'UNSUPPORTED' 'SECOND_USER_NO_RESULT'; exit 0 }
+          $j = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json
+          foreach ($id in @('A', 'B1', 'B2', 'B3', 'B4', 'B5')) { $v = [string](Get-Prop $j $id); if ($v) { Set-BpxResult $id 'FINDING' $v } else { Set-BpxResult $id 'UNSUPPORTED' 'SECOND_USER_NO_RESULT' } }
+      - name: "S2, P05 (the harness changed nothing)"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $keys = @(Get-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt'))
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'))
+          $s1 = Read-BpxSnapshot 'S1'
+          $s2 = New-BpxSnapshot $roots $keys
+          Save-BpxSnapshot $s2 'S2'
+          if ((Test-BpxLoggedDataFolder $root) -ne 'OK') { Set-BpxResult P05 'FAIL' 'HARNESS_PRECONDITION'; exit 0 }
+          $exempt = @()
+          if ((Get-BpxResult 'A') -eq 'FINDING:ALLOWED') { $exempt += (ConvertTo-BpxCanon $root) }
+          if ((Get-BpxResult 'B3') -eq 'FINDING:ALLOWED') { $exempt += (ConvertTo-BpxCanon (Join-Path $root 'data')) }
+          if (@($s2.Keys | Where-Object { $_ -match '\\\.BPX-HARNESS-[0-9A-F]{32}\.TMP$' }).Count) { Set-BpxResult P05 'FAIL' 'HARNESS_MUTATION_TEMP_FILE_LEFT'; exit 0 }
+          $d = @(Compare-BpxSnapshot $s1 $s2 $exempt)
+          Write-BpxDiffSummary $d 'S1 vs S2 (harness checks only)' $root
+          if ((Get-BpxResult 'P00') -ne 'PASS') { Set-BpxResult P05 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN'; exit 0 }
+          if (@($d | Where-Object { $_.Fields -match 'READ_STATUS_CHANGED' }).Count) { Set-BpxResult P05 'FAIL' 'HARNESS_MUTATION_SUSPECTED'; exit 0 }
+          $v = Get-BpxUnchangedVerdict $d 'HARNESS_MUTATION' -AllowExpectedHarness
+          Set-BpxResult P05 $v.Status $v.Code
+      - name: "C, D, E: the app as the second account (the last step that can change anything)"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $ids = @('C', 'D', 'E1', 'E2', 'E3')
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          try { $p = Start-Process -FilePath $inst.Exe -ArgumentList '--remote-debugging-port=9342' -Credential $cred -LoadUserProfile -PassThru }
+          catch { Set-BpxDependents $ids 'UNSUPPORTED' 'OTHER_USER_NO_DESKTOP'; exit 0 }
+          Start-Sleep -Seconds 20
+          $mine = @(Get-CimInstance Win32_Process -Filter "Name='BrainPharmX.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'bpxtestB' })
+          if (-not $mine.Count) { Set-BpxResult C 'FINDING' 'NOT_STARTED'; Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'APP_NOT_STARTED' }
+          else {
+            Set-BpxResult C 'FINDING' 'STARTED'
+            $json = Invoke-BpxVitest 'tests/e2e-packaged/permissions-ui.e2e.ts' @{ BPX_PHASE = 'second'; BPX_LEG = 'post'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9342'; BPX_DATA_ROOT = (Join-Path $env:ProgramData 'BrainTechPharmacyAI') } 'perm-second'
+            $rec = Read-BpxRecord 'second-post'
+            if (-not $rec) { Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'NO_RESULT' }
+            else {
+              if ([string](Get-Prop $rec 'connect') -ne 'CDP') { Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' ([string](Get-Prop $rec 'connect')) }
+              else {
+                foreach ($pair in @(@('D', 'd'), @('E1', 'e1'), @('E2', 'e2'), @('E3', 'e3'))) {
+                  $v = [string](Get-Prop $rec $pair[1])
+                  if (-not $v -or $v -eq 'UNSUPPORTED') { Set-BpxResult $pair[0] 'UNSUPPORTED' 'NOT_REACHED' } else { Set-BpxResult $pair[0] 'FINDING' $v }
+                }
+              }
+            }
+          }
+          # end the second account's app (allowed only here: nothing that can change data runs after this step)
+          foreach ($x in @(Get-BpxProcs)) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
+          $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and @(Get-BpxProcs).Count) { Start-Sleep -Milliseconds 500 }
+      - name: "S3, Z: changes made while the second account's app ran"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          if ((Get-BpxResult 'P03') -ne 'PASS' -or (Get-BpxResult 'PH1') -ne 'PASS') { exit 0 }
+          $root = Join-Path $env:ProgramData 'BrainTechPharmacyAI'
+          $keys = @(Get-Content -LiteralPath (Join-Path $BPXDIR 'keys.txt'))
+          $roots = @($root, (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), 'C:\Users\bpxtestB\AppData\Local\BrainTechPharmacyAI', 'C:\Users\bpxtestB\AppData\Roaming\BrainTech Pharmacy AI')
+          $s2 = Read-BpxSnapshot 'S2'
+          $s3 = New-BpxSnapshot $roots $keys
+          $d = @(Compare-BpxSnapshot $s2 $s3)
+          Write-BpxDiffSummary $d 'S2 vs S3 (while the second account''s app ran)' $root
+          if ((Get-BpxResult 'P05') -ne 'PASS') { Set-BpxResult Z 'UNSUPPORTED' 'BASELINE_INDETERMINATE'; exit 0 }
+          $keyC = @($keys | ForEach-Object { ConvertTo-BpxCanon $_ })
+          $logsC = (ConvertTo-BpxCanon (Join-Path $root 'logs')) + '\'
+          $backupsC = (ConvertTo-BpxCanon (Join-Path $root 'data\backups')) + '\'
+          $key = @($d | Where-Object { $keyC -contains $_.Path -or $_.Path.StartsWith($backupsC) })
+          $logs = @($d | Where-Object { $_.Path.StartsWith($logsC) })
+          $ind = @($d | Where-Object { $_.Kind -eq 'INDETERMINATE' })
+          if (-not $d.Count) { Set-BpxResult Z 'FINDING' 'NO_CHANGES' }
+          else { Set-BpxResult Z 'FINDING' ("KEY_{0}_LOGS_{1}_OTHER_{2}_INDETERMINATE_{3}" -f $key.Count, $logs.Count, ($d.Count - $key.Count - $logs.Count), $ind.Count) }
+      - name: "Fill unset diagnostic IDs"
+        if: always()
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $f = Join-Path $BPXDIR 'perm-ids.txt'
+          if (Test-Path -LiteralPath $f) { Set-BpxDependents ((Get-Content -LiteralPath $f -Raw).Trim() -split ',') 'UNSUPPORTED' 'NOT_REACHED' }
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults -HarnessIds @('G1', 'G2', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9', 'PH1', 'PH2', 'P05')
+  portable:
+    needs: [verify-artifact]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1, G2 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard -CleanVm
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: Check out the test code (no credentials kept)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - name: "npm ci (lockfile only)"
+        run: |
+          Set-Location Medical-Pharmacy-Management-System-master
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: "K1-K3 capability self-tests (runner temporary folders only)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxCapabilityTests
+      - name: "Test credentials (generated and masked)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Add-BpxSecretEnv BPX_ADMIN_PASSWORD (New-BpxSecret)
+          Add-BpxSecretEnv BPX_BACKUP_PASSWORD (New-BpxSecret)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_ADMIN_USER=stage2owner'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_STORE=BrainPharmX Stage Two Test'
+      - name: "T01-T05 start the portable EXE with isolated folders"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $base = Join-Path $env:RUNNER_TEMP 'bpx-portable'
+          $dr = Join-Path $base 'data-root'; $ud = Join-Path $base 'profile'
+          New-Item -ItemType Directory -Force -Path $base | Out-Null
+          @(Get-ChildItem -LiteralPath $BPXART -Force | ForEach-Object Name) | Set-Content -LiteralPath (Join-Path $BPXDIR 'exe-dir-before.txt')
+          Assert-BpxExe portable
+          $env:BRAINTECH_DATA_ROOT = $dr; $env:BRAINTECH_USER_DATA = $ud
+          $l = Start-Process -FilePath $BPXPORTABLE -ArgumentList '--remote-debugging-port=9343' -PassThru
+          Remove-Item Env:BRAINTECH_DATA_ROOT, Env:BRAINTECH_USER_DATA
+          Start-Sleep -Seconds 3
+          if ($l.Id) { Set-BpxResult T01 'PASS' } else { Set-BpxResult T01 'FAIL' 'LAUNCHER_NOT_STARTED'; Set-BpxBlocked T01 }
+          $child = $null; $until = (Get-Date).AddSeconds(90)
+          while (-not $child -and (Get-Date) -lt $until) { $child = Get-BpxProcs | Where-Object { (Get-BpxRole $_) -eq 'main' } | Select-Object -First 1; if (-not $child) { Start-Sleep 1 } }
+          if ($child) { Set-BpxResult T02 'PASS'; Write-Host "portable child: $($child.ExecutablePath)" } else { Set-BpxResult T02 'FAIL' 'CHILD_NOT_FOUND' }
+          $until = (Get-Date).AddSeconds(60); $lg = ''
+          do { $lg = Test-BpxLoggedDataFolder $dr; if ($lg -eq 'OK') { break }; Start-Sleep 1 } while ((Get-Date) -lt $until)
+          if ($lg -eq 'OK') { Set-BpxResult T03 'PASS' } else { Set-BpxResult T03 'FAIL' $lg }
+          $def = @(); if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'BrainTechPharmacyAI')) { $def += 'PROGRAMDATA' }; if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI')) { $def += 'LOCALAPPDATA' }; if (Test-Path -LiteralPath (Join-Path $env:APPDATA 'BrainTech Pharmacy AI')) { $def += 'APPDATA' }
+          if ($def.Count) { Set-BpxResult T04 'FAIL' ("DEFAULT_FOLDER_CREATED_" + ($def -join '_')) } else { Set-BpxResult T04 'PASS' }
+          $now = @(Get-ChildItem -LiteralPath $BPXART -Force | ForEach-Object Name)
+          if (Compare-Object -CaseSensitive $now @(Get-Content -LiteralPath (Join-Path $BPXDIR 'exe-dir-before.txt'))) { Set-BpxResult T05 'FAIL' 'WRITTEN_BESIDE_EXE' } else { Set-BpxResult T05 'PASS' }
+      - name: "T06, T07 (UI over the debugging connection); T08 graceful close and shutdown proof"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $base = Join-Path $env:RUNNER_TEMP 'bpx-portable'; $dr = Join-Path $base 'data-root'
+          $db = Join-Path $dr 'data\pharmacy.sqlite'
+          if (-not (Get-BpxBlocked)) {
+            $json = Invoke-BpxVitest 'tests/e2e-packaged/portable.e2e.ts' @{ BPX_PHASE = 'first'; BPX_EXE = $BPXPORTABLE; BPX_CDP_PORT = '9343'; BPX_DATA_ROOT = $dr } 'portable-first'
+            $map = Get-BpxVitestMap $json
+            $probe = Get-BpxProbe 'portable'
+            if ($probe.Ok) { Set-BpxResult T06 'PASS' 'CDP' } elseif ($null -eq $map) { Set-BpxResult T06 'FAIL' 'JOB_DID_NOT_COMPLETE' } else { Set-BpxResult T06 'UNSUPPORTED' $probe.Reason }
+            [void](Set-BpxFromVitest $map 'T07' $probe.Ok $probe.Reason)
+          } else { Set-BpxDependents @('T06', 'T07') 'BLOCKED' (Get-BpxBlocked) }
+          $sd = Invoke-BpxShutdownProof 'cdp' $db
+          if ($sd -eq 'OK') { Set-BpxResult T08 'PASS' } else { Set-BpxResult T08 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked T08; exit 0 }
+          if ((Get-BpxResult 'T07') -eq 'PASS' -and (Get-BpxCaps).K3 -and (Test-Path -LiteralPath $db)) {
+            Initialize-BpxNative
+            try { @{ Id = [BpxNative]::FileId($db); Ctime = (Get-Item -LiteralPath $db).CreationTimeUtc.Ticks } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $BPXDIR 'db-id1.json') } catch { }
+          }
+      - name: "T09-T12 restart, persistence, file identity, isolation"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $ids = @('T09', 'T10', 'T11', 'T12')
+          if (Get-BpxBlocked) { Set-BpxDependents $ids 'BLOCKED' (Get-BpxBlocked); exit 0 }
+          $base = Join-Path $env:RUNNER_TEMP 'bpx-portable'; $dr = Join-Path $base 'data-root'; $ud = Join-Path $base 'profile'
+          $db = Join-Path $dr 'data\pharmacy.sqlite'
+          $checkIsolation = {
+            $def = @(); foreach ($p in @((Join-Path $env:ProgramData 'BrainTechPharmacyAI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'))) { if (Test-Path -LiteralPath $p) { $def += 'DEFAULT_FOLDER' } }
+            if (Compare-Object -CaseSensitive @(Get-ChildItem -LiteralPath $BPXART -Force | ForEach-Object Name) @(Get-Content -LiteralPath (Join-Path $BPXDIR 'exe-dir-before.txt'))) { $def += 'WRITTEN_BESIDE_EXE' }
+            if ($def.Count) { Set-BpxResult T11 'FAIL' ($def -join '_') } else { Set-BpxResult T11 'PASS' }
+          }
+          if ((Get-BpxResult 'T07') -ne 'PASS') {
+            $reason = if ((Get-BpxResult 'T06') -like 'UNSUPPORTED*') { 'NO_CONTROL' } else { 'PRECONDITION_T07' }
+            Set-BpxDependents @('T09', 'T10', 'T12') 'UNSUPPORTED' $reason
+            & $checkIsolation; exit 0
+          }
+          Assert-BpxExe portable
+          $env:BRAINTECH_DATA_ROOT = $dr; $env:BRAINTECH_USER_DATA = $ud
+          $l = Start-Process -FilePath $BPXPORTABLE -ArgumentList '--remote-debugging-port=9343' -PassThru
+          Remove-Item Env:BRAINTECH_DATA_ROOT, Env:BRAINTECH_USER_DATA
+          $cfg = $null; try { $cfg = Get-Content -LiteralPath (Join-Path $dr 'config.json') -Raw | ConvertFrom-Json } catch { }
+          $modeOk = $cfg -and ([string](Get-Prop $cfg 'mode') -eq 'standalone')
+          $dbOk = Test-Path -LiteralPath $db
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/portable.e2e.ts' @{ BPX_PHASE = 'restart'; BPX_EXE = $BPXPORTABLE; BPX_CDP_PORT = '9343'; BPX_DATA_ROOT = $dr } 'portable-restart'
+          [void](Set-BpxFromVitest (Get-BpxVitestMap $json) 'T10' $true 'NOT_RUN')
+          $sd = Invoke-BpxShutdownProof 'cdp' $db
+          if ($sd -ne 'OK') { Set-BpxResult T09 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked T09; Set-BpxDependents @('T11', 'T12') 'BLOCKED' 'T09'; exit 0 }
+          if (-not $modeOk) { Set-BpxResult T09 'FAIL' 'MODE_NOT_PERSISTED' } elseif (-not $dbOk) { Set-BpxResult T09 'FAIL' 'DB_MISSING' } else { Set-BpxResult T09 'PASS' }
+          $f1 = Join-Path $BPXDIR 'db-id1.json'
+          if (-not (Get-BpxCaps).K3 -or -not (Test-Path -LiteralPath $f1)) { Set-BpxResult T12 'UNSUPPORTED' 'FILE_ID_UNAVAILABLE' }
+          else {
+            Initialize-BpxNative
+            $id1 = Get-Content -LiteralPath $f1 -Raw | ConvertFrom-Json
+            try { $id2 = [BpxNative]::FileId($db) } catch { $id2 = $null }
+            if (-not $id2) { Set-BpxResult T12 'UNSUPPORTED' 'FILE_ID_UNAVAILABLE' }
+            elseif ($id2 -ne [string]$id1.Id) { Set-BpxResult T12 'FAIL' 'DB_REPLACED_ON_RESTART'; Write-Host "creation time before/after (supporting only): $($id1.Ctime) / $((Get-Item -LiteralPath $db).CreationTimeUtc.Ticks)" }
+            else { Set-BpxResult T12 'PASS' }
+          }
+          & $checkIsolation
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults
+  packaged-smoke:
+    needs: [verify-artifact]
+    runs-on: windows-2022
+    timeout-minutes: 50
+    outputs:
+      results: ${{ steps.results.outputs.results }}
+    steps:
+      - name: "G1 GitHub-hosted runner only"
+        run: |
+          if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) { Write-Host 'G1: this workflow runs only on GitHub-hosted runners'; exit 1 }
+      - name: "Load the harness library (from this workflow file at this commit; SHA-256 pinned)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/windows-exe-verify-stage2.yml?ref=$env:GITHUB_SHA"
+          $ProgressPreference = 'SilentlyContinue'
+          $r = Invoke-WebRequest -Uri $uri -Headers $h
+          $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+          $lines = $text -split "`r?`n"
+          $b = [Array]::IndexOf($lines, '# ==== BPXLIB BEGIN ====')
+          $e = [Array]::IndexOf($lines, '# ==== BPXLIB END ====')
+          if ($b -lt 0 -or $e -le $b) { throw 'harness library markers not found' }
+          $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
+          $lib = (@($body) -join "`n") + "`n"
+          $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
+          if ($sha -ne '9d91b137d484f15c1e00ce4f3cec0a5fe12dbbd7d59d4059ace401c17e743dbf') { throw "harness library SHA-256 mismatch" }
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
+          Write-Host "harness library loaded ($($lib.Length) characters, SHA-256 verified)"
+      - name: "G1, G2 guard"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxGuard -CleanVm
+      - name: "V1-V9 verify the approved artifact (before anything is run)"
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxArtifactVerification
+      - name: Check out the test code (no credentials kept)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+      - name: "npm ci (lockfile only)"
+        run: |
+          Set-Location Medical-Pharmacy-Management-System-master
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: "K1-K3 capability self-tests (runner temporary folders only)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Invoke-BpxCapabilityTests
+      - name: "Test credentials (generated and masked)"
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          Add-BpxSecretEnv BPX_ADMIN_PASSWORD (New-BpxSecret)
+          Add-BpxSecretEnv BPX_BACKUP_PASSWORD (New-BpxSecret)
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_ADMIN_USER=stage2owner'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'BPX_STORE=BrainPharmX Stage Two Test'
+      - name: "Install; S00-S09 root 1 (UI); S10 shutdown proof and root 1 snapshot"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = @('S00', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15')
+          $r = Install-Bpx
+          if (-not $r.Ok -or -not $r.Exe -or -not (Test-Path -LiteralPath $r.Exe)) { Set-BpxResult S00 'FAIL' "INSTALL_$($r.Code)"; Set-BpxBlocked S00; Set-BpxDependents $all 'BLOCKED' 'S00'; exit 0 }
+          @{ Exe = $r.Exe } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Encoding utf8
+          $base = Join-Path $env:RUNNER_TEMP 'bpx-smoke'
+          $root1 = Join-Path $base 'root1'
+          New-Item -ItemType Directory -Force -Path $base | Out-Null
+          $vars = @{ BPX_PHASE = 'root1'; BPX_EXE = $r.Exe; BPX_CDP_PORT = '9345'; BPX_APP_DATA_ROOT = $root1; BPX_APP_USER_DATA = (Join-Path $base 'profile1'); BPX_APP_TODAY = '2026-06-01'; BPX_ROOT1 = $root1 }
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/smoke.e2e.ts' $vars 'smoke-root1'
+          $map = Get-BpxVitestMap $json
+          $probe = Get-BpxProbe 'smoke'
+          if ($probe.Ok) { Set-BpxResult S00 'PASS' $probe.Mode } elseif ($null -eq $map) { Set-BpxResult S00 'FAIL' 'JOB_DID_NOT_COMPLETE' } else { Set-BpxResult S00 'UNSUPPORTED' $probe.Reason }
+          foreach ($id in @('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09')) { [void](Set-BpxFromVitest $map $id $probe.Ok $probe.Reason) }
+          $sd = Invoke-BpxShutdownProof $probe.Mode (Join-Path $root1 'data\pharmacy.sqlite')
+          if ($sd -ne 'OK') { Set-BpxResult S10 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked S10; Set-BpxDependents $all 'BLOCKED' 'S10'; exit 0 }
+          if (-not $probe.Ok) { Set-BpxDependents $all 'UNSUPPORTED' $probe.Reason; exit 0 }
+          if ((Get-BpxResult 'S09') -ne 'PASS') { Set-BpxResult S10 'UNSUPPORTED' 'PRECONDITION_S09'; Set-BpxDependents $all 'UNSUPPORTED' 'PRECONDITION_S09'; exit 0 }
+          $h1 = New-BpxSnapshot @($root1) (Get-BpxKeyPaths $root1)
+          Save-BpxSnapshot $h1 'root1-H1'
+          $gaps = @(Get-BpxSnapshotGaps $h1)
+          if ($gaps.Count) { if (Test-BpxAdminEnabled) { Set-BpxResult S10 'FAIL' 'SNAPSHOT_INDETERMINATE' } else { Set-BpxResult S10 'UNSUPPORTED' 'SNAPSHOT_NO_ADMIN' }; Set-BpxBlocked S10; Set-BpxDependents $all 'BLOCKED' 'S10'; exit 0 }
+          Set-BpxResult S10 'PASS'
+      - name: "S11-S13 restore into root 2 (UI); S14 root 1 unchanged; S15 backup locations"
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          . (Join-Path $env:RUNNER_TEMP "bpx-state/lib.ps1")
+          $all = @('S11', 'S12', 'S13', 'S14', 'S15')
+          if (Get-BpxBlocked) { Set-BpxDependents $all 'BLOCKED' (Get-BpxBlocked); exit 0 }
+          if ((Get-BpxResult 'S10') -ne 'PASS') { exit 0 }
+          $probe = Get-BpxProbe 'smoke'
+          $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
+          $base = Join-Path $env:RUNNER_TEMP 'bpx-smoke'
+          $root1 = Join-Path $base 'root1'; $root2 = Join-Path $base 'root2'
+          $pw2 = New-BpxSecret
+          Write-Host "::add-mask::$pw2"
+          $env:BPX_ADMIN2_PASSWORD = $pw2 # this step only (inherited by the test process)
+          $vars = @{ BPX_PHASE = 'root2'; BPX_EXE = $inst.Exe; BPX_CDP_PORT = '9345'; BPX_APP_DATA_ROOT = $root2; BPX_APP_USER_DATA = (Join-Path $base 'profile2'); BPX_APP_TODAY = '2026-06-01'; BPX_ROOT1 = $root1; BPX_ADMIN2_USER = 'stage2second' }
+          $json = Invoke-BpxVitest 'tests/e2e-packaged/smoke.e2e.ts' $vars 'smoke-root2'
+          $map = Get-BpxVitestMap $json
+          foreach ($id in @('S11', 'S12', 'S13')) { [void](Set-BpxFromVitest $map $id $true 'NOT_RUN') }
+          $att = Read-BpxRecord 'attach-smoke-root2'
+          if ($att -and -not [bool](Get-Prop $att 'ok')) { Set-BpxResult S11 'FAIL' 'CONTROL_LOST'; Set-BpxBlocked S11; Set-BpxDependents $all 'BLOCKED' 'S11'; exit 0 }
+          $sd = Invoke-BpxShutdownProof $probe.Mode (Join-Path $root2 'data\pharmacy.sqlite')
+          if ($sd -ne 'OK') { Set-BpxResult S14 'FAIL' "SHUTDOWN_NOT_PROVEN_$sd"; Set-BpxBlocked S14; Set-BpxDependents $all 'BLOCKED' 'S14'; exit 0 }
+          $h1 = Read-BpxSnapshot 'root1-H1'
+          $h2 = New-BpxSnapshot @($root1) (Get-BpxKeyPaths $root1)
+          $d = @(Compare-BpxSnapshot $h1 $h2)
+          Write-BpxDiffSummary $d 'Root 1 before vs after the restore into root 2' $root1
+          $v = Get-BpxUnchangedVerdict $d 'ROOT1_CHANGED'
+          Set-BpxResult S14 $v.Status $v.Code
+          $outside = @()
+          foreach ($p in @((Join-Path $env:ProgramData 'BrainTechPharmacyAI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'), (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:USERPROFILE 'Documents'), (Join-Path $env:USERPROFILE 'Desktop'))) {
+            if (Test-Path -LiteralPath $p) { $outside += @(Get-ChildItem -LiteralPath $p -Filter '*.btbackup' -Recurse -Force -ErrorAction SilentlyContinue) }
+          }
+          $inside = @(Get-ChildItem -LiteralPath $root1 -Filter '*.btbackup' -Recurse -Force -ErrorAction SilentlyContinue)
+          if ($outside.Count) { Set-BpxResult S15 'FAIL' 'BACKUP_OUTSIDE_RUNNER_TEMP' } elseif (-not $inside.Count) { Set-BpxResult S15 'FAIL' 'BACKUP_NOT_FOUND' } else { Set-BpxResult S15 'PASS' }
+      - name: "Results"
+        id: results
+        if: always()
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'bpx-state/lib.ps1'
+          if (-not (Test-Path -LiteralPath $lib)) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'results='; Write-Host 'harness library not loaded'; exit 1 }
+          . $lib
+          Publish-BpxResults
+  report:
+    needs: [verify-artifact, installer, permissions-pre-backup, permissions-post-backup, portable, packaged-smoke]
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: "Combined report (results are passed through env, never written into the script)"
+        env:
+          R_VERIFY: ${{ needs.verify-artifact.outputs.results }}
+          J_VERIFY: ${{ needs.verify-artifact.result }}
+          R_INSTALLER: ${{ needs.installer.outputs.results }}
+          J_INSTALLER: ${{ needs.installer.result }}
+          R_PERM_PRE: ${{ needs.permissions-pre-backup.outputs.results }}
+          J_PERM_PRE: ${{ needs.permissions-pre-backup.result }}
+          R_PERM_POST: ${{ needs.permissions-post-backup.outputs.results }}
+          J_PERM_POST: ${{ needs.permissions-post-backup.result }}
+          R_PORTABLE: ${{ needs.portable.outputs.results }}
+          J_PORTABLE: ${{ needs.portable.result }}
+          R_SMOKE: ${{ needs.packaged-smoke.outputs.results }}
+          J_SMOKE: ${{ needs.packaged-smoke.result }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version 3.0
+          $H = @('PASS', 'FAIL'); $HF = @('PASS', 'FAIL', 'FINDING'); $K = @('PASS', 'UNSUPPORTED')
+          $CHK = @('PASS', 'FAIL', 'BLOCKED'); $CHKF = @('PASS', 'FAIL', 'FINDING', 'BLOCKED'); $UI = @('PASS', 'FAIL', 'UNSUPPORTED', 'BLOCKED')
+          $PROBE = @('PASS', 'FAIL', 'UNSUPPORTED', 'BLOCKED')
+          # PRE (permissions preconditions PI, P01, P02, P03): PASS; FINDING = app or installer behaviour; UNSUPPORTED = a
+          # platform limit, never app behaviour: P01 runs the control probe, so without Electron or debugging-port control the
+          # administrator setup cannot be attempted (UNSUPPORTED:<probe reason>); later IDs are UNSUPPORTED:PRECONDITION_<ID>.
+          $PRE = @('PASS', 'FINDING', 'UNSUPPORTED'); $DIAG = @('FINDING', 'UNSUPPORTED'); $HU = @('PASS', 'FAIL', 'UNSUPPORTED')
+          function Ids([string[]]$Names, $Allowed) { $o = [ordered]@{}; foreach ($n in $Names) { $o[$n] = $Allowed }; return $o }
+          function Merge { $o = [ordered]@{}; foreach ($m in $args) { foreach ($k in $m.Keys) { $o[$k] = $m[$k] } }; return $o }
+          $verify = Merge (Ids @('G1', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8') $H) (Ids @('V9') $HF)
+          $common = Merge (Ids @('G1', 'G2', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8') $H) (Ids @('V9') $HF) (Ids @('K1', 'K2', 'K3') $K)
+          $probeIds = @('I07', 'S00', 'T06')
+          $reg = [ordered]@{
+            'verify-artifact' = $verify
+            'installer' = Merge $common (Ids @('I01', 'I02', 'I03', 'I04') $CHK) (Ids @('I05', 'I06') $CHKF) (Ids @('I07') $PROBE) (Ids @('I08', 'I09', 'I10', 'I11') $UI) (Ids @('I12') $CHK) (Ids @('I13', 'I14') $UI) (Ids @('I15', 'I16') $CHK) (Ids @('I17') $UI) (Ids @('I18') $CHK) (Ids @('I19') $UI)
+            'permissions-pre-backup' = Merge $common (Ids @('PI', 'P01', 'P03') $PRE) (Ids @('P00') $K) (Ids @('PH2', 'PH1') $HU) (Ids @('A', 'B1', 'B2', 'B3', 'B4', 'B5') $DIAG) (Ids @('P05') $HU) (Ids @('C', 'D', 'E1', 'E2', 'Z') $DIAG)
+            'permissions-post-backup' = Merge $common (Ids @('PI', 'P01', 'P02', 'P03') $PRE) (Ids @('P00') $K) (Ids @('PH2', 'PH1') $HU) (Ids @('A', 'B1', 'B2', 'B3', 'B4', 'B5') $DIAG) (Ids @('P05') $HU) (Ids @('C', 'D', 'E1', 'E2', 'E3', 'Z') $DIAG)
+            'portable' = Merge $common (Ids @('T01', 'T02', 'T03', 'T04', 'T05') $CHK) (Ids @('T06') $PROBE) (Ids @('T07') $UI) (Ids @('T08') $CHK) (Ids @('T09', 'T10') $UI) (Ids @('T11') $CHK) (Ids @('T12') $UI)
+            'packaged-smoke' = Merge $common (Ids @('S00') $PROBE) (Ids @('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15') $UI)
+          }
+          $envName = @{ 'verify-artifact' = 'VERIFY'; 'installer' = 'INSTALLER'; 'permissions-pre-backup' = 'PERM_PRE'; 'permissions-post-backup' = 'PERM_POST'; 'portable' = 'PORTABLE'; 'packaged-smoke' = 'SMOKE' }
+          $preconditionIds = @('PI', 'P01', 'P02', 'P03')
+          $rx = '^([A-Z][A-Z0-9]{0,5})=(PASS|FAIL|UNSUPPORTED|FINDING|BLOCKED)(:[A-Z0-9_]{1,64})?\z'
+          $rows = @()
+          foreach ($job in $reg.Keys) {
+            $expected = $reg[$job]
+            $raw = [string][Environment]::GetEnvironmentVariable("R_$($envName[$job])")
+            $result = [string][Environment]::GetEnvironmentVariable("J_$($envName[$job])")
+            $parsed = [ordered]@{}; $extra = @()
+            $usable = $raw -and $raw.Length -le 4096
+            if ($usable) {
+              $recs = $raw -split ';'
+              if ($recs.Count -gt 81) { $usable = $false }
+              else {
+                for ($i = 0; $i -lt $recs.Count; $i++) {
+                  $rec = $recs[$i]
+                  if ($rec -eq '' -and $i -eq $recs.Count - 1) { continue }
+                  $m = [regex]::Match($rec, $rx)
+                  if (-not $m.Success) { $extra += @{ Id = '-'; V = 'FAIL:MALFORMED_RECORD' }; continue }
+                  $id = $m.Groups[1].Value; $st = $m.Groups[2].Value; $code = if ($m.Groups[3].Success) { $m.Groups[3].Value.Substring(1) } else { '' }
+                  if ($parsed.Contains($id)) { $parsed[$id] = 'FAIL:DUPLICATE_RESULT'; continue }
+                  if (-not $expected.Contains($id)) { $extra += @{ Id = $id; V = 'FAIL:UNKNOWN_RESULT_ID' }; continue }
+                  if ($expected[$id] -notcontains $st) { $parsed[$id] = 'FAIL:INVALID_STATUS'; continue }
+                  if ($st -ne 'PASS' -and -not $code) { $parsed[$id] = 'FAIL:INVALID_CODE'; continue }
+                  if ($st -eq 'PASS' -and $code -and -not ($probeIds -contains $id -and @('ELECTRON', 'CDP') -contains $code)) { $parsed[$id] = 'FAIL:INVALID_CODE'; continue }
+                  $parsed[$id] = if ($code) { "${st}:$code" } else { $st }
+                }
+              }
+            }
+            foreach ($id in $expected.Keys) {
+              $v = if (-not $usable) { if ($raw) { 'FAIL:INVALID_RESULT' } else { 'FAIL:JOB_DID_NOT_COMPLETE' } } elseif ($parsed.Contains($id)) { $parsed[$id] } else { 'FAIL:JOB_DID_NOT_COMPLETE' }
+              $rows += [pscustomobject]@{ Job = $job; Id = $id; V = $v }
+            }
+            # BLOCKED must name a check of the same job that failed (or a precondition finding)
+            foreach ($row in @($rows | Where-Object { $_.Job -eq $job -and $_.V -like 'BLOCKED:*' })) {
+              $by = $row.V.Substring(8)
+              $byRow = $rows | Where-Object { $_.Job -eq $job -and $_.Id -eq $by } | Select-Object -First 1
+              if (-not $byRow -or -not ($byRow.V -like 'FAIL*' -or ($preconditionIds -contains $by -and $byRow.V -like 'FINDING*'))) { $row.V = 'FAIL:INVALID_CODE' }
+            }
+            foreach ($x in $extra) { $rows += [pscustomobject]@{ Job = $job; Id = $x.Id; V = $x.V } }
+            $jobRows = @($rows | Where-Object Job -eq $job)
+            if ($result -ne 'success' -and $jobRows.Count -and -not @($jobRows | Where-Object { $_.V -notlike 'PASS*' }).Count) { $rows += [pscustomobject]@{ Job = $job; Id = '-'; V = 'FAIL:JOB_RESULT_MISMATCH' } }
+          }
+          $sum = $env:GITHUB_STEP_SUMMARY
+          Add-Content -LiteralPath $sum -Value "## BrainPharmX Stage 2 Windows EXE verification (GitHub-hosted Windows Server 2022)`n"
+          Add-Content -LiteralPath $sum -Value 'Results are for Windows Server 2022 runners only; they do not prove behaviour on Windows 10/11, real printers, scanners or a two-PC network.'
+          foreach ($kind in @('FAIL', 'BLOCKED', 'UNSUPPORTED', 'FINDING', 'PASS')) { Add-Content -LiteralPath $sum -Value ("- {0}: {1}" -f $kind, @($rows | Where-Object { $_.V -like "${kind}*" }).Count) }
+          Add-Content -LiteralPath $sum -Value "`n| Job | Check | Result |`n|---|---|---|"
+          foreach ($row in $rows) { Add-Content -LiteralPath $sum -Value "| $($row.Job) | $($row.Id) | $($row.V) |" }
+          $bad = @($rows | Where-Object { $_.V -like 'FAIL*' -or $_.V -like 'BLOCKED*' })
+          Write-Host "FAIL or BLOCKED: $($bad.Count); UNSUPPORTED: $(@($rows | Where-Object { $_.V -like 'UNSUPPORTED*' }).Count); FINDING: $(@($rows | Where-Object { $_.V -like 'FINDING*' }).Count)"
+          if ($bad.Count) { exit 1 }
+
+# ==== BPXLIB BEGIN ====
+# # BrainPharmX Stage 2 harness library. Identical in every job (written by each job's first step); dot-sourced by
+# # every later step. It never prints credentials, database contents, backups, configuration or certificates.
+# $ErrorActionPreference = 'Stop'
+# Set-StrictMode -Version 3.0
+# $BPX = @{
+#   ArtifactId = '17831143344'; ArtifactName = 'brainpharmx-windows-x64'; RunId = '51739169833'
+#   HeadSha = '32535ba2b32872821b76d9e51dd11b70ee46b639'
+#   ZipSize = [int64]279090496; ZipSha = '939ac0e922cc531dc05835bddb5c9ecb2d2e94f1b33c4f3fc93df6db24f052f3'
+#   Setup = 'BrainPharmX-1.0.0-x64-setup.exe'; SetupSha = '1c01af48e1a65f8aee010543650510887b405462840bebc245d0045af2ca1973'
+#   Portable = 'BrainPharmX-1.0.0-x64-portable.exe'; PortableSha = 'd654d8e8faf82ba646d4be8bc23bfd4b0297c5cb7ba1e3545af4b748300cb61e'
+#   Sums = 'SHA256SUMS.txt'; SumsSize = 309
+#   # derived from the lines the CI step printed when it wrote the file (run 51739169833), CRLF after every line;
+#   # a different value fails V6 (SUMS_FILE_UNEXPECTED): the first run confirms or refutes the derivation
+#   SumsSha = 'b3c05f8515f347394509e061d58096b15710223f2424e97dca198216cd35a8be'
+#   Blockmap = 'BrainPharmX-1.0.0-x64-setup.exe.blockmap'
+#   Product = 'BrainPharmX'; VersionPrefix = '1.0.0'; Copyright = 'Copyright © BrainTech'
+#   MaxExeBytes = [int64]209715200; MaxSumsBytes = 4096
+# }
+# $BPXDIR = Join-Path $env:RUNNER_TEMP 'bpx-state'
+# $BPXOUT = Join-Path $BPXDIR 'out'
+# $BPXART = Join-Path $env:RUNNER_TEMP 'bpx'
+# New-Item -ItemType Directory -Force -Path $BPXDIR, $BPXOUT | Out-Null
+# $BPXRES = Join-Path $BPXDIR 'results.json'
+# $BPXSETUP = Join-Path $BPXART $BPX.Setup
+# $BPXPORTABLE = Join-Path $BPXART $BPX.Portable
+# $APPDIR = Join-Path $env:GITHUB_WORKSPACE 'Medical-Pharmacy-Management-System-master'
+#
+# function Get-Prop($Obj, [string]$Name) {
+#   if ($null -eq $Obj) { return $null }
+#   $p = $Obj.PSObject.Properties[$Name]
+#   if ($p) { return $p.Value } else { return $null }
+# }
+#
+# # ------------------------------------------------------------------------------------------------- results
+# function Get-BpxState {
+#   if (Test-Path -LiteralPath $BPXRES) {
+#     $j = Get-Content -LiteralPath $BPXRES -Raw | ConvertFrom-Json
+#     $order = [System.Collections.Generic.List[string]]::new()
+#     foreach ($i in @(Get-Prop $j 'order')) { if ($i) { $order.Add([string]$i) } }
+#     $values = @{}
+#     $v = Get-Prop $j 'values'
+#     if ($v) { foreach ($p in $v.PSObject.Properties) { $values[$p.Name] = [string]$p.Value } }
+#     return @{ order = $order; values = $values; blocked = [string](Get-Prop $j 'blocked') }
+#   }
+#   return @{ order = [System.Collections.Generic.List[string]]::new(); values = @{}; blocked = '' }
+# }
+# function Save-BpxState($S) {
+#   [ordered]@{ order = @($S.order); values = $S.values; blocked = $S.blocked } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $BPXRES -Encoding utf8
+# }
+# function ConvertTo-BpxCode([string]$Code) {
+#   $c = ($Code.ToUpperInvariant() -replace '[^A-Z0-9_]', '_') -replace '_+', '_'
+#   $c = $c.Trim('_')
+#   if ($c.Length -gt 64) { $c = $c.Substring(0, 64) }
+#   if (-not $c) { $c = 'UNSPECIFIED' }
+#   return $c
+# }
+# function Set-BpxResult([string]$Id, [string]$Status, [string]$Code = '') {
+#   if ($Id -cnotmatch '^[A-Z][A-Z0-9]{0,5}$') { throw "harness: invalid check ID $Id" }
+#   if ($Status -cnotin @('PASS', 'FAIL', 'UNSUPPORTED', 'FINDING', 'BLOCKED')) { throw "harness: invalid status $Status" }
+#   $value = if ($Code) { "${Status}:$(ConvertTo-BpxCode $Code)" } else { $Status }
+#   $s = Get-BpxState
+#   if (-not $s.order.Contains($Id)) { $s.order.Add($Id) }
+#   $s.values[$Id] = $value
+#   Save-BpxState $s
+#   Write-Host ("[result] {0}={1}" -f $Id, $value)
+# }
+# function Get-BpxResult([string]$Id) { $s = Get-BpxState; if ($s.values.ContainsKey($Id)) { return $s.values[$Id] } else { return '' } }
+# function Set-BpxBlocked([string]$ById) { $s = Get-BpxState; if (-not $s.blocked) { $s.blocked = $ById; Save-BpxState $s } }
+# function Get-BpxBlocked { return (Get-BpxState).blocked }
+# # A check runs only if nothing before it blocked the job; otherwise it is recorded BLOCKED:<blocking check>.
+# function Test-BpxProceed([string]$Id) {
+#   $b = Get-BpxBlocked
+#   if ($b) { Set-BpxResult $Id 'BLOCKED' $b; return $false }
+#   return $true
+# }
+#
+# # ------------------------------------------------------------------------------------------------- secrets
+# function New-BpxSecret([int]$Length = 22) {
+#   $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+#   $bytes = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes($Length)
+#   $s = -join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
+#   return "$s-Q7k" # upper, lower, digit and symbol: meets Windows complexity and the app's password rules
+# }
+# function Add-BpxSecretEnv([string]$Name, [string]$Value) {
+#   Write-Host "::add-mask::$Value"
+#   Add-Content -LiteralPath $env:GITHUB_ENV -Value "$Name=$Value" -Encoding utf8
+# }
+#
+# # ------------------------------------------------------------------------------------------------- guard (G1, G2)
+# $BPX_UNINSTALL_ROOTS = @(
+#   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+#   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+#   'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+# )
+# function Get-BpxUninstallKeys {
+#   $out = @()
+#   foreach ($r in $BPX_UNINSTALL_ROOTS) {
+#     if (-not (Test-Path -LiteralPath $r)) { continue }
+#     foreach ($k in @(Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
+#       $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+#       $out += [pscustomobject]@{
+#         Root = $r; Key = $k.PSChildName; Id = "$r|$($k.PSChildName)"
+#         DisplayName = [string](Get-Prop $p 'DisplayName'); DisplayVersion = [string](Get-Prop $p 'DisplayVersion')
+#         InstallLocation = [string](Get-Prop $p 'InstallLocation'); DisplayIcon = [string](Get-Prop $p 'DisplayIcon')
+#         UninstallString = [string](Get-Prop $p 'UninstallString'); QuietUninstallString = [string](Get-Prop $p 'QuietUninstallString')
+#       }
+#     }
+#   }
+#   return $out
+# }
+# function Invoke-BpxGuard([switch]$CleanVm) {
+#   if (-not (($env:GITHUB_ACTIONS -eq 'true') -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted'))) {
+#     Set-BpxResult G1 'FAIL' 'NOT_GITHUB_HOSTED'; throw 'G1: this workflow runs only on GitHub-hosted runners'
+#   }
+#   Set-BpxResult G1 'PASS'
+#   if (-not $CleanVm) { return }
+#   $hits = @()
+#   foreach ($p in @((Join-Path $env:ProgramData 'BrainTechPharmacyAI'), (Join-Path $env:LOCALAPPDATA 'BrainTechPharmacyAI'), (Join-Path $env:APPDATA 'BrainTech Pharmacy AI'))) {
+#     if (Test-Path -LiteralPath $p) { $hits += 'DATA' }
+#   }
+#   if (@(Get-BpxUninstallKeys | Where-Object { $_.DisplayName -eq 'BrainPharmX' }).Count) { $hits += 'UNINSTALL_ENTRY' }
+#   if (@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'BrainPharmX*' }).Count) { $hits += 'PROCESS' }
+#   if ($hits) { Set-BpxResult G2 'FAIL' ('PREEXISTING_' + ((@($hits) | Select-Object -Unique) -join '_')); throw 'G2: the VM is not clean' }
+#   Set-BpxResult G2 'PASS'
+# }
+#
+# # ------------------------------------------------------------------------------------------------- artifact (V1-V9)
+# function Invoke-BpxArtifactVerification {
+#   $api = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/actions/artifacts/$($BPX.ArtifactId)"
+#   $h = @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+#   # V1 metadata
+#   $a = Invoke-RestMethod -Uri $api -Headers $h
+#   $bad = @()
+#   if ((Get-Prop $a 'name') -cne $BPX.ArtifactName) { $bad += 'NAME' }
+#   if ([string](Get-Prop (Get-Prop $a 'workflow_run') 'id') -ne $BPX.RunId) { $bad += 'RUN' }
+#   if ([string](Get-Prop (Get-Prop $a 'workflow_run') 'head_sha') -ne $BPX.HeadSha) { $bad += 'COMMIT' }
+#   if ([int64](Get-Prop $a 'size_in_bytes') -ne $BPX.ZipSize) { $bad += 'SIZE' }
+#   if ([string](Get-Prop $a 'digest') -ne "sha256:$($BPX.ZipSha)") { $bad += 'DIGEST' }
+#   if ([bool](Get-Prop $a 'expired')) { $bad += 'EXPIRED' }
+#   if ($bad) { Set-BpxResult V1 'FAIL' ('ARTIFACT_' + ($bad -join '_')); throw 'V1' }
+#   Set-BpxResult V1 'PASS'
+#
+#   # V2 download: two explicit requests; the GitHub token is never sent to the storage host
+#   $zip = Join-Path $env:RUNNER_TEMP 'bpx.zip'
+#   $ProgressPreference = 'SilentlyContinue'
+#   $v2 = ''
+#   for ($try = 1; $try -le 2; $try++) {
+#     $v2 = ''
+#     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+#     $r = Invoke-WebRequest -Uri "$api/zip" -Headers $h -MaximumRedirection 0 -SkipHttpErrorCheck
+#     if (@(302, 307) -notcontains [int]$r.StatusCode) { $v2 = "UNEXPECTED_API_RESPONSE_$([int]$r.StatusCode)"; continue }
+#     $loc = [string](@($r.Headers['Location']) | Select-Object -First 1)
+#     if (-not $loc) { $v2 = 'REDIRECT_WITHOUT_LOCATION'; continue }
+#     Write-Host "::add-mask::$loc"
+#     $u = $null
+#     if (-not [Uri]::TryCreate($loc, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -ne 'https' -or $u.UserInfo) { $v2 = 'REDIRECT_URL_INVALID'; break }
+#     $rhost = $u.Host.ToLowerInvariant()
+#     if (-not ($rhost.EndsWith('.blob.core.windows.net') -or $rhost.EndsWith('.actions.githubusercontent.com'))) { $v2 = 'REDIRECT_HOST_UNEXPECTED'; Write-Host "redirect host (not allowed): $rhost"; break }
+#     Write-Host "redirect host: $rhost"
+#     $r2 = Invoke-WebRequest -Uri $u -MaximumRedirection 0 -SkipHttpErrorCheck -OutFile $zip -PassThru -TimeoutSec 600
+#     if ([int]$r2.StatusCode -ne 200) { $v2 = "DOWNLOAD_HTTP_$([int]$r2.StatusCode)"; continue }
+#     $cl = @($r2.Headers['Content-Length']) | Select-Object -First 1
+#     if ($cl -and ([int64]$cl -ne $BPX.ZipSize)) { $v2 = 'DOWNLOAD_CONTENT_LENGTH'; continue }
+#     if ((Get-Item -LiteralPath $zip).Length -ne $BPX.ZipSize) { $v2 = 'DOWNLOAD_LENGTH'; continue }
+#     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $BPX.ZipSha) { $v2 = 'DOWNLOAD_DIGEST'; continue }
+#     break
+#   }
+#   if ($v2) { Set-BpxResult V2 'FAIL' $v2; throw 'V2' }
+#   Set-BpxResult V2 'PASS'
+#
+#   # V3-V5: inspect every entry before extracting; extract to fixed target names only
+#   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+#   $allowed = @($BPX.Setup, $BPX.Portable, $BPX.Sums)
+#   $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+#   try {
+#     $entries = @($z.Entries)
+#     if ($entries.Count -ne 3) { Set-BpxResult V3 'FAIL' "ENTRY_COUNT_$($entries.Count)"; throw 'V3' }
+#     Set-BpxResult V3 'PASS'
+#     $seen = @{} # case-insensitive keys
+#     foreach ($e in $entries) {
+#       $n = [string]$e.FullName
+#       $why = ''
+#       if (-not $n) { $why = 'EMPTY_NAME' }
+#       elseif ($n -match '[\\/]') { $why = 'PATH_SEPARATOR' }
+#       elseif ($n.Contains(':')) { $why = 'COLON' }
+#       elseif ($n -match '[\x00-\x1f\x7f]') { $why = 'CONTROL_CHARACTER' }
+#       elseif ($n -eq '.' -or $n -eq '..') { $why = 'DOT_SEGMENT' }
+#       elseif ($n -ne $n.Trim()) { $why = 'SURROUNDING_SPACE' }
+#       elseif ($n.EndsWith('.')) { $why = 'TRAILING_DOT' }
+#       elseif ($n -cne [string]$e.Name) { $why = 'HAS_FOLDER' }
+#       elseif ($allowed -cnotcontains $n) { $why = 'NAME_NOT_ALLOWED' }
+#       elseif ($seen.ContainsKey($n)) { $why = 'DUPLICATE' }
+#       elseif ($n -ceq $BPX.Sums -and $e.Length -gt $BPX.MaxSumsBytes) { $why = 'TOO_LARGE' }
+#       elseif ($n -cne $BPX.Sums -and $e.Length -gt $BPX.MaxExeBytes) { $why = 'TOO_LARGE' }
+#       if ($why) { Set-BpxResult V4 'FAIL' "ENTRY_$why"; throw 'V4' }
+#       $seen[$n] = $true
+#     }
+#     Set-BpxResult V4 'PASS'
+#     if (Test-Path -LiteralPath $BPXART) { Set-BpxResult V5 'FAIL' 'TARGET_EXISTS'; throw 'V5' }
+#     New-Item -ItemType Directory -Path $BPXART | Out-Null
+#     $root = [IO.Path]::GetFullPath($BPXART).TrimEnd('\') + '\'
+#     foreach ($name in $allowed) {
+#       $e = $entries | Where-Object { $_.FullName -ceq $name } | Select-Object -First 1
+#       $target = [IO.Path]::GetFullPath((Join-Path $BPXART $name))
+#       if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { Set-BpxResult V5 'FAIL' 'TARGET_OUTSIDE'; throw 'V5' }
+#       [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $false)
+#     }
+#   } finally { $z.Dispose() }
+#   $files = @(Get-ChildItem -LiteralPath $BPXART -Force -Recurse)
+#   if ($files.Count -ne 3 -or (Compare-Object -CaseSensitive ($files | ForEach-Object Name | Sort-Object) ($allowed | Sort-Object))) { Set-BpxResult V5 'FAIL' 'EXTRACTED_SET'; throw 'V5' }
+#   Set-BpxResult V5 'PASS'
+#
+#   # V6 SHA256SUMS.txt: pinned as a whole file; only the two EXE entries are accepted
+#   $sp = Join-Path $BPXART $BPX.Sums
+#   $bytes = [IO.File]::ReadAllBytes($sp)
+#   if ($bytes.Length -ne $BPX.SumsSize) { Set-BpxResult V6 'FAIL' "SUMS_LENGTH_$($bytes.Length)"; throw 'V6' }
+#   if ((Get-FileHash -LiteralPath $sp -Algorithm SHA256).Hash.ToLowerInvariant() -ne $BPX.SumsSha) { Set-BpxResult V6 'FAIL' 'SUMS_FILE_UNEXPECTED'; throw 'V6' }
+#   $text = [Text.Encoding]::ASCII.GetString($bytes)
+#   $lines = $text -split "`n"
+#   if ($lines.Count -ne 4 -or $lines[3] -ne '') { Set-BpxResult V6 'FAIL' 'SUMS_LINE_STRUCTURE'; throw 'V6' }
+#   $expectedNames = @($BPX.Portable, $BPX.Setup, $BPX.Blockmap)
+#   $accepted = @{}
+#   for ($i = 0; $i -lt 3; $i++) {
+#     if ($lines[$i] -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._-]+)\r$') { Set-BpxResult V6 'FAIL' 'SUMS_RECORD_FORMAT'; throw 'V6' }
+#     if ($Matches[2] -cne $expectedNames[$i]) { Set-BpxResult V6 'FAIL' 'SUMS_RECORD_NAME'; throw 'V6' }
+#     if ($Matches[2] -cne $BPX.Blockmap) { $accepted[$Matches[2]] = $Matches[1] } # the blockmap line is NOT_ACCEPTED:NOT_SHIPPED
+#   }
+#   if ($accepted[$BPX.Setup] -ne $BPX.SetupSha -or $accepted[$BPX.Portable] -ne $BPX.PortableSha) { Set-BpxResult V6 'FAIL' 'SUMS_VALUES'; throw 'V6' }
+#   Write-Host "SHA256SUMS.txt: 2 entries accepted (setup, portable); 1 listed but not shipped and not accepted (blockmap)"
+#   Set-BpxResult V6 'PASS'
+#
+#   # V7 executable hashes against the pinned values (equal to the accepted SHA256SUMS entries)
+#   foreach ($pair in @(@($BPXSETUP, $BPX.SetupSha), @($BPXPORTABLE, $BPX.PortableSha))) {
+#     if ((Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pair[1]) { Set-BpxResult V7 'FAIL' 'EXE_HASH'; throw 'V7' }
+#   }
+#   Set-BpxResult V7 'PASS'
+#   # V8 product and version information
+#   foreach ($f in @($BPXSETUP, $BPXPORTABLE)) {
+#     $v = (Get-Item -LiteralPath $f).VersionInfo
+#     if ($v.ProductName -ne $BPX.Product -or -not "$($v.ProductVersion)".StartsWith($BPX.VersionPrefix) -or -not "$($v.FileVersion)".StartsWith($BPX.VersionPrefix) -or $v.LegalCopyright -ne $BPX.Copyright) {
+#       Set-BpxResult V8 'FAIL' 'VERSION_INFO'; throw 'V8'
+#     }
+#   }
+#   Set-BpxResult V8 'PASS'
+#   # V9 Authenticode status (recorded; NotSigned is expected)
+#   $st = @($BPXSETUP, $BPXPORTABLE) | ForEach-Object { [string](Get-AuthenticodeSignature -FilePath $_).Status }
+#   if (@($st | Where-Object { $_ -ne 'NotSigned' }).Count) { Set-BpxResult V9 'FINDING' ('SIGNATURE_' + ($st -join '_')) } else { Set-BpxResult V9 'PASS' }
+#   Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'verified=true'
+# }
+# # Re-hash an executable immediately before running it.
+# function Assert-BpxExe([ValidateSet('setup', 'portable')][string]$Which) {
+#   $f, $want = if ($Which -eq 'setup') { $BPXSETUP, $BPX.SetupSha } else { $BPXPORTABLE, $BPX.PortableSha }
+#   if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $want) { throw "harness: EXE_CHANGED ($Which)" }
+# }
+#
+# # ------------------------------------------------------------------------------------------------- native helpers
+# function Initialize-BpxNative {
+#   if ('BpxNative' -as [type]) { return }
+#   Add-Type -TypeDefinition @'
+# using System;
+# using System.Collections.Generic;
+# using System.IO;
+# using System.Runtime.InteropServices;
+# using Microsoft.Win32.SafeHandles;
+# public static class BpxNative {
+#   const uint FILE_READ_ATTRIBUTES = 0x80, GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000;
+#   const uint SHARE_ALL = 7, OPEN_EXISTING = 3, CREATE_ALWAYS = 2, BACKUP_SEMANTICS = 0x02000000, OPEN_REPARSE_POINT = 0x00200000;
+#   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+#   static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+#   [StructLayout(LayoutKind.Sequential)]
+#   struct FILE_ID_INFO { public ulong VolumeSerialNumber; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)] public byte[] FileId; }
+#   [DllImport("kernel32.dll", SetLastError = true)]
+#   static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int infoClass, out FILE_ID_INFO info, uint size);
+#   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+#   struct WIN32_FIND_STREAM_DATA { public long StreamSize; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 296)] public string cStreamName; }
+#   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+#   static extern IntPtr FindFirstStreamW(string name, int level, out WIN32_FIND_STREAM_DATA data, uint flags);
+#   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+#   static extern bool FindNextStreamW(IntPtr h, out WIN32_FIND_STREAM_DATA data);
+#   [DllImport("kernel32.dll")]
+#   static extern bool FindClose(IntPtr h);
+#   static IOException Err(string what) { return new IOException(what, Marshal.GetHRForLastWin32Error()); }
+#
+#   /// Volume serial number and 128-bit file ID (FILE_ID_INFO); attribute-read access only, nothing is read or written.
+#   public static string FileId(string path) {
+#     using (var h = CreateFileW(path, FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT, IntPtr.Zero)) {
+#       if (h.IsInvalid) throw Err("open");
+#       FILE_ID_INFO i;
+#       if (!GetFileInformationByHandleEx(h, 18, out i, (uint)Marshal.SizeOf(typeof(FILE_ID_INFO)))) throw Err("fileid");
+#       return i.VolumeSerialNumber.ToString("x16") + ":" + BitConverter.ToString(i.FileId).Replace("-", "").ToLowerInvariant();
+#     }
+#   }
+#   /// Named data streams of a file or folder as "name|size" (the unnamed main stream is excluded).
+#   public static string[] Streams(string path) {
+#     var list = new List<string>();
+#     WIN32_FIND_STREAM_DATA d;
+#     IntPtr h = FindFirstStreamW(path, 0, out d, 0);
+#     if (h == new IntPtr(-1)) { int e = Marshal.GetLastWin32Error(); if (e == 38) return list.ToArray(); throw Err("streams"); }
+#     try {
+#       do { if (d.cStreamName != "::$DATA") list.Add(d.cStreamName + "|" + d.StreamSize); } while (FindNextStreamW(h, out d));
+#       if (Marshal.GetLastWin32Error() != 38) throw Err("streams-next");
+#     } finally { FindClose(h); }
+#     list.Sort(StringComparer.OrdinalIgnoreCase);
+#     return list.ToArray();
+#   }
+#   /// SHA-256 of one named stream (":name:$DATA"), read-only.
+#   public static string StreamSha256(string path, string stream) {
+#     using (var h = CreateFileW(path + stream, GENERIC_READ, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS, IntPtr.Zero)) {
+#       if (h.IsInvalid) throw Err("open-stream");
+#       using (var fs = new FileStream(h, FileAccess.Read))
+#       using (var sha = System.Security.Cryptography.SHA256.Create())
+#         return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+#     }
+#   }
+#   /// Self-test only (files under the runner's temporary folders): write a named stream.
+#   public static void WriteStreamForSelfTest(string path, string stream, byte[] data) {
+#     using (var h = CreateFileW(path + stream, GENERIC_WRITE, 0, IntPtr.Zero, CREATE_ALWAYS, BACKUP_SEMANTICS, IntPtr.Zero)) {
+#       if (h.IsInvalid) throw Err("create-stream");
+#       using (var fs = new FileStream(h, FileAccess.Write)) fs.Write(data, 0, data.Length);
+#     }
+#   }
+# }
+# '@
+# }
+#
+# # ------------------------------------------------------------------------------------------------- capabilities (K1-K3)
+# function Invoke-BpxCapabilityTests {
+#   Initialize-BpxNative
+#   $vols = @($env:TEMP, $env:RUNNER_TEMP) | ForEach-Object { [IO.Path]::GetFullPath($_) } |
+#     Group-Object { [IO.Path]::GetPathRoot($_).ToUpperInvariant() } | ForEach-Object { $_.Group[0] }
+#   $k = @{ K1 = $true; K2 = $true; K3 = $true }
+#   $content = [Text.Encoding]::ASCII.GetBytes('bpx-stage2-selftest')
+#   $want = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData($content)).Replace('-', '').ToLowerInvariant()
+#   foreach ($base in $vols) {
+#     $d = Join-Path $base ("bpx-selftest-" + [guid]::NewGuid().ToString('N'))
+#     New-Item -ItemType Directory -Path $d | Out-Null
+#     try {
+#       $f = Join-Path $d 'f.bin'
+#       [IO.File]::WriteAllBytes($f, [byte[]](1, 2, 3))
+#       try {
+#         [BpxNative]::WriteStreamForSelfTest($f, ':bpxs:$DATA', $content)
+#         $s = @([BpxNative]::Streams($f))
+#         if ($s.Count -ne 1 -or $s[0] -ne ":bpxs:`$DATA|$($content.Length)" -or [BpxNative]::StreamSha256($f, ':bpxs:$DATA') -ne $want) { $k.K1 = $false }
+#       } catch { $k.K1 = $false }
+#       try {
+#         [BpxNative]::WriteStreamForSelfTest($d, ':bpxd:$DATA', $content)
+#         $s = @([BpxNative]::Streams($d))
+#         if ($s.Count -ne 1 -or [BpxNative]::StreamSha256($d, ':bpxd:$DATA') -ne $want) { $k.K2 = $false }
+#       } catch { $k.K2 = $false }
+#       try {
+#         $id1 = [BpxNative]::FileId($f); $id2 = [BpxNative]::FileId($f)
+#         $g = Join-Path $d 'g.bin'; [IO.File]::WriteAllBytes($g, [byte[]](4))
+#         $idg = [BpxNative]::FileId($g)
+#         Remove-Item -LiteralPath $f -Force
+#         [IO.File]::WriteAllBytes($f, [byte[]](1, 2, 3))
+#         $id3 = [BpxNative]::FileId($f)
+#         if ($id1 -ne $id2 -or $id1 -eq $idg -or $id1 -eq $id3) { $k.K3 = $false }
+#       } catch { $k.K3 = $false }
+#     } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+#   }
+#   if ($k.K1) { Set-BpxResult K1 'PASS' } else { Set-BpxResult K1 'UNSUPPORTED' 'ADS_FILE_HASH_UNAVAILABLE' }
+#   if ($k.K2) { Set-BpxResult K2 'PASS' } else { Set-BpxResult K2 'UNSUPPORTED' 'ADS_DIR_UNAVAILABLE' }
+#   if ($k.K3) { Set-BpxResult K3 'PASS' } else { Set-BpxResult K3 'UNSUPPORTED' 'FILE_ID_UNAVAILABLE' }
+#   $k | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $BPXDIR 'caps.json') -Encoding utf8
+# }
+# function Get-BpxCaps {
+#   $f = Join-Path $BPXDIR 'caps.json'
+#   if (-not (Test-Path -LiteralPath $f)) { return @{ K1 = $false; K2 = $false; K3 = $false } }
+#   $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+#   return @{ K1 = [bool]$j.K1; K2 = [bool]$j.K2; K3 = [bool]$j.K3 }
+# }
+# function Test-BpxAdminEnabled {
+#   try {
+#     $row = whoami /groups /fo csv | ConvertFrom-Csv | Where-Object { $_.SID -eq 'S-1-5-32-544' } | Select-Object -First 1
+#     return [bool]($row -and ($row.Attributes -match 'Enabled group'))
+#   } catch { return $false }
+# }
+#
+# # ------------------------------------------------------------------------------------------------- snapshots
+# function ConvertTo-BpxCanon([string]$Path) {
+#   $f = [IO.Path]::GetFullPath($Path)
+#   try { if (Test-Path -LiteralPath $f) { $f = (Get-Item -LiteralPath $f -Force).FullName } } catch { }
+#   return $f.TrimEnd('\').ToUpperInvariant()
+# }
+# function Get-BpxErrCode($Err) {
+#   $e = $Err
+#   if ($e -is [System.Management.Automation.ErrorRecord]) { $e = $e.Exception }
+#   while ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+#   if ($e -is [UnauthorizedAccessException]) { return 'ACCESS_DENIED' }
+#   if ($e -is [IO.PathTooLongException]) { return 'PATH_TOO_LONG' }
+#   $hr = $e.HResult
+#   if ($hr -eq -2147024864) { return 'SHARING_VIOLATION' }
+#   if ($hr -eq -2147024891) { return 'ACCESS_DENIED' }
+#   return ('OTHER_{0:X8}' -f $hr)
+# }
+# function Get-BpxEntry($Item, $Caps) {
+#   $path = $Item.FullName
+#   $isReparse = [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+#   $type = if ($isReparse) { 'Reparse' } elseif ($Item.PSIsContainer) { 'Directory' } else { 'File' }
+#   $e = [ordered]@{
+#     Path = $path.TrimEnd('\').ToUpperInvariant(); Type = $type; Status = 'OK'; EnumFailed = $false
+#     Length = ''; Sha256 = ''; Streams = ''; Ctime = $Item.CreationTimeUtc.Ticks; Mtime = $Item.LastWriteTimeUtc.Ticks
+#     Attributes = [int]$Item.Attributes; Owner = ''; Sddl = ''; LinkTarget = ''; LinkType = ''; FileId = ''
+#   }
+#   try {
+#     if ($type -eq 'File') { $e.Length = [string]$Item.Length; $e.Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+#     if ($isReparse) { $e.LinkTarget = [string]$Item.LinkTarget; $e.LinkType = [string]$Item.LinkType }
+#     $acl = Get-Acl -LiteralPath $path
+#     $e.Owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+#     $e.Sddl = $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]'Owner, Group, Access')
+#     $streamsOk = if ($type -eq 'File') { $Caps.K1 } else { $Caps.K2 }
+#     if ($streamsOk) {
+#       $parts = foreach ($s in @([BpxNative]::Streams($path))) { $name = $s.Split('|')[0]; "$s|$([BpxNative]::StreamSha256($path, $name))" }
+#       $e.Streams = (@($parts) -join ';')
+#     } else { $e.Streams = 'NOT_VERIFIABLE' }
+#     $e.FileId = if ($Caps.K3) { [BpxNative]::FileId($path) } else { 'NOT_VERIFIABLE' }
+#   } catch { $e.Status = 'UNREADABLE:' + (Get-BpxErrCode $_) }
+#   return $e
+# }
+# # Snapshot of the given roots (overlapping roots are walked once) plus named key paths recorded even when absent.
+# function New-BpxSnapshot([string[]]$Roots, [string[]]$KeyPaths) {
+#   Initialize-BpxNative
+#   $caps = Get-BpxCaps
+#   $entries = [ordered]@{}
+#   $canon = @($Roots | ForEach-Object { ConvertTo-BpxCanon $_ } | Sort-Object -Unique | Sort-Object Length)
+#   $top = @()
+#   foreach ($r in $canon) { if (-not @($top | Where-Object { $r.StartsWith($_ + '\') }).Count) { $top += $r } }
+#   foreach ($r in $top) {
+#     if (-not (Test-Path -LiteralPath $r)) { $entries[$r] = [ordered]@{ Path = $r; Status = 'ABSENT'; EnumFailed = $false }; continue }
+#     $stack = [System.Collections.Generic.Stack[object]]::new()
+#     $stack.Push((Get-Item -LiteralPath $r -Force))
+#     while ($stack.Count) {
+#       $it = $stack.Pop()
+#       $e = Get-BpxEntry $it $caps
+#       $entries[$e.Path] = $e
+#       if ($e.Type -eq 'Directory' -and $e.Status -eq 'OK') {
+#         try { foreach ($c in @(Get-ChildItem -LiteralPath $it.FullName -Force -ErrorAction Stop)) { $stack.Push($c) } }
+#         catch { $e.EnumFailed = $true; $e.Status = 'UNREADABLE:ENUM_' + (Get-BpxErrCode $_) }
+#       }
+#     }
+#   }
+#   foreach ($k in $KeyPaths) {
+#     $c = ConvertTo-BpxCanon $k
+#     if ($entries.Contains($c)) { continue }
+#     $unknown = @($entries.Values | Where-Object { $_.EnumFailed -and $c.StartsWith($_.Path + '\') }).Count -gt 0
+#     $entries[$c] = [ordered]@{ Path = $c; Status = $(if ($unknown) { 'UNKNOWN_CHILDREN' } else { 'ABSENT' }); EnumFailed = $false }
+#   }
+#   return $entries
+# }
+# function Save-BpxSnapshot($Snap, [string]$Name) { $Snap | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $BPXDIR "snap-$Name.json") -Encoding utf8 }
+# function Read-BpxSnapshot([string]$Name) {
+#   $j = Get-Content -LiteralPath (Join-Path $BPXDIR "snap-$Name.json") -Raw | ConvertFrom-Json
+#   $o = [ordered]@{}
+#   foreach ($p in $j.PSObject.Properties) { $h = [ordered]@{}; foreach ($q in $p.Value.PSObject.Properties) { $h[$q.Name] = $q.Value }; $o[$p.Name] = $h }
+#   return $o
+# }
+# # Compares two snapshots entry by entry. ExemptMtimeDirs: canonical folders whose modification time alone may differ.
+# function Compare-BpxSnapshot($A, $B, [string[]]$ExemptMtimeDirs = @()) {
+#   $content = @('Length', 'Sha256', 'Streams')
+#   $meta = @('Ctime', 'Mtime', 'Attributes', 'Owner', 'Sddl', 'LinkTarget', 'LinkType', 'FileId')
+#   $keys = @($A.Keys) + @($B.Keys) | Sort-Object -Unique
+#   $out = @()
+#   foreach ($k in $keys) {
+#     $a = if ($A.Contains($k)) { $A[$k] } else { $null }
+#     $b = if ($B.Contains($k)) { $B[$k] } else { $null }
+#     $sa = if ($a) { [string]$a.Status } else { 'MISSING' }
+#     $sb = if ($b) { [string]$b.Status } else { 'MISSING' }
+#     # an entry missing from one snapshot under a folder that could not be listed there is indeterminate
+#     foreach ($side in @(@{ s = $sa; snap = $A; n = 'a' }, @{ s = $sb; snap = $B; n = 'b' })) {
+#       if ($side.s -eq 'MISSING' -and @($side.snap.Values | Where-Object { [bool]$_.EnumFailed -and $k.StartsWith([string]$_.Path + '\') }).Count) {
+#         if ($side.n -eq 'a') { $sa = 'UNKNOWN_CHILDREN' } else { $sb = 'UNKNOWN_CHILDREN' }
+#       }
+#     }
+#     if ($sa -eq 'MISSING') { $sa = 'ABSENT' }
+#     if ($sb -eq 'MISSING') { $sb = 'ABSENT' }
+#     $kind = 'UNCHANGED'; $fields = @(); $reason = ''
+#     if ($sa -eq 'ABSENT' -and $sb -eq 'ABSENT') { continue }
+#     elseif ($sa -eq 'ABSENT' -and $sb -eq 'OK') { $kind = 'CREATED' }
+#     elseif ($sa -eq 'OK' -and $sb -eq 'ABSENT') { $kind = 'DELETED' }
+#     elseif ($sa -ne 'OK' -or $sb -ne 'OK') { $kind = 'INDETERMINATE'; $reason = 'READ'; if ($sa -ne $sb) { $fields += 'READ_STATUS_CHANGED' } }
+#     else {
+#       if ([string]$a.Type -ne [string]$b.Type) { $kind = 'TYPE_CHANGED' }
+#       else {
+#         $cf = @($content | Where-Object { [string]$a[$_] -ne [string]$b[$_] -and [string]$a[$_] -ne 'NOT_VERIFIABLE' -and [string]$b[$_] -ne 'NOT_VERIFIABLE' })
+#         $mf = @($meta | Where-Object { [string]$a[$_] -ne [string]$b[$_] -and [string]$a[$_] -ne 'NOT_VERIFIABLE' -and [string]$b[$_] -ne 'NOT_VERIFIABLE' })
+#         if ($cf.Count) { $kind = 'CONTENT_CHANGED'; $fields = $cf + $mf }
+#         elseif ($mf.Count) {
+#           if ($mf.Count -eq 1 -and $mf[0] -eq 'Mtime' -and $a.Type -eq 'Directory' -and ($ExemptMtimeDirs -contains $k)) { $kind = 'EXPECTED_HARNESS_DIR_TIMESTAMP' }
+#           else { $kind = 'METADATA_CHANGED'; $fields = $mf }
+#         }
+#         elseif ([string]$a.Streams -eq 'NOT_VERIFIABLE' -or [string]$b.Streams -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'ADS' }
+#         elseif ([string]$a.FileId -eq 'NOT_VERIFIABLE' -or [string]$b.FileId -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'FILE_ID' }
+#         if ([bool]$a.EnumFailed -ne [bool]$b.EnumFailed) { $kind = 'INDETERMINATE'; $reason = 'READ'; $fields += 'READ_STATUS_CHANGED' }
+#       }
+#     }
+#     if ($kind -ne 'UNCHANGED') { $out += [pscustomobject]@{ Path = $k; Kind = $kind; Fields = ($fields -join '_'); Reason = $reason } }
+#   }
+#   return $out
+# }
+# # A check that requires "nothing changed": PASS / FAIL:<prefix>_<kind> / UNSUPPORTED / FAIL:SNAPSHOT_INDETERMINATE.
+# function Get-BpxUnchangedVerdict($Diffs, [string]$FailPrefix, [switch]$AllowExpectedHarness) {
+#   $changes = @($Diffs | Where-Object { $_.Kind -notin @('INDETERMINATE', 'EXPECTED_HARNESS_DIR_TIMESTAMP') })
+#   if (-not $AllowExpectedHarness) { $changes += @($Diffs | Where-Object { $_.Kind -eq 'EXPECTED_HARNESS_DIR_TIMESTAMP' }) }
+#   if ($changes.Count) {
+#     $c = $changes[0]
+#     $suffix = if ($c.Kind -eq 'METADATA_CHANGED' -and $c.Fields -match 'FileId') { 'REPLACED' } else { $c.Kind }
+#     return @{ Status = 'FAIL'; Code = "${FailPrefix}_$suffix" }
+#   }
+#   $ind = @($Diffs | Where-Object { $_.Kind -eq 'INDETERMINATE' })
+#   if ($ind.Count) {
+#     if (@($ind | Where-Object Reason -eq 'ADS').Count) { return @{ Status = 'UNSUPPORTED'; Code = 'SNAPSHOT_FIELD_UNSUPPORTED_ADS' } }
+#     if (@($ind | Where-Object Reason -eq 'FILE_ID').Count) { return @{ Status = 'UNSUPPORTED'; Code = 'SNAPSHOT_FIELD_UNSUPPORTED_FILE_ID' } }
+#     if (-not (Test-BpxAdminEnabled)) { return @{ Status = 'UNSUPPORTED'; Code = 'SNAPSHOT_NO_ADMIN' } }
+#     return @{ Status = 'FAIL'; Code = 'SNAPSHOT_INDETERMINATE' }
+#   }
+#   return @{ Status = 'PASS'; Code = '' }
+# }
+# # Snapshot completeness for a baseline: any unreadable or unknown entry.
+# function Get-BpxSnapshotGaps($Snap) {
+#   return @($Snap.Values | Where-Object { [string]$_.Status -notin @('OK', 'ABSENT') })
+# }
+# function Get-BpxKeyPaths([string]$Root) {
+#   return @('data\pharmacy.sqlite', 'data\pharmacy.sqlite-wal', 'data\pharmacy.sqlite-shm', 'data\pharmacy.sqlite-journal', 'config.json',
+#     'backup-password.enc', 'certs\cert.pem', 'certs\key.enc', 'certs\key.pem', 'data\backups', 'data\backups\.work', 'data\backups\encrypted', 'logs') |
+#     ForEach-Object { Join-Path $Root $_ }
+# }
+# function Write-BpxDiffSummary($Diffs, [string]$Title, [string]$Root) {
+#   $rootC = ConvertTo-BpxCanon $Root
+#   Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "`n**$Title**: $(@($Diffs).Count) difference(s)"
+#   foreach ($d in @($Diffs | Select-Object -First 40)) {
+#     $rel = if ($d.Path.StartsWith($rootC)) { '<root>' + $d.Path.Substring($rootC.Length) } else { '<other>' }
+#     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("- {0} {1} {2}" -f $d.Kind, $rel, $d.Fields)
+#   }
+# }
+#
+# # ------------------------------------------------------------------------------------------------- processes and shutdown
+# function Get-BpxProcs {
+#   $all = @(Get-CimInstance Win32_Process)
+#   $ids = [System.Collections.Generic.HashSet[uint32]]::new()
+#   foreach ($p in $all) { if ($p.Name -like 'BrainPharmX*.exe') { [void]$ids.Add([uint32]$p.ProcessId) } }
+#   do {
+#     $added = $false
+#     foreach ($p in $all) { if (-not $ids.Contains([uint32]$p.ProcessId) -and $ids.Contains([uint32]$p.ParentProcessId)) { [void]$ids.Add([uint32]$p.ProcessId); $added = $true } }
+#   } while ($added)
+#   return @($all | Where-Object { $ids.Contains([uint32]$_.ProcessId) })
+# }
+# function Get-BpxRole($P) {
+#   $c = [string]$P.CommandLine
+#   if ($P.Name -ine 'BrainPharmX.exe') { return 'other' }
+#   if ($c -notmatch '--type=') { return 'main' }
+#   if ($c -match '--type=utility' -and $c -match 'node\.mojom\.NodeService') { return 'backend' }
+#   return 'helper'
+# }
+# # Graceful close of the main window (WM_CLOSE): the app runs its own quit path. Never kills.
+# function Request-BpxClose {
+#   $main = @(Get-BpxProcs | Where-Object { (Get-BpxRole $_) -eq 'main' })
+#   if (-not $main.Count) { return 'NO_PROCESS' }
+#   $result = 'REQUESTED'
+#   foreach ($m in $main) {
+#     try { $p = Get-Process -Id $m.ProcessId -ErrorAction Stop; if (-not $p.CloseMainWindow()) { $result = 'NO_WINDOW' } } catch { }
+#   }
+#   return $result
+# }
+# # Proof of a clean shutdown: no app process remains, and the database files can be opened exclusively.
+# function Confirm-BpxShutdown([string]$DbPath, [int]$TimeoutSec = 60) {
+#   $until = (Get-Date).AddSeconds($TimeoutSec)
+#   while ((Get-Date) -lt $until -and @(Get-BpxProcs).Count) { Start-Sleep -Milliseconds 500 }
+#   $left = @(Get-BpxProcs)
+#   if ($left.Count) { Write-Host ("processes still running: " + (($left | ForEach-Object { Get-BpxRole $_ }) -join ',')); return 'PROCESSES_REMAIN' }
+#   foreach ($f in @($DbPath, "$DbPath-wal", "$DbPath-shm")) {
+#     if ($DbPath -and (Test-Path -LiteralPath $f)) {
+#       try { $s = [IO.File]::Open($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None); $s.Dispose() } catch { return 'DB_STILL_OPEN' }
+#     }
+#   }
+#   return 'OK'
+# }
+# # Control-state machine after a UI phase: in cdp mode close the window first; then prove the shutdown. It also decides
+# # the probe's unsafe case: if the probe refused its fallback because a process remained (FALLBACK_BLOCKED_*), this
+# # proof finds that process (a second graceful close request is made), and if it still remains the caller records
+# # FAIL:SHUTDOWN_NOT_PROVEN and blocks every dependent check. Nothing is ever killed here.
+# function Invoke-BpxShutdownProof([string]$Mode, [string]$DbPath) {
+#   if ($Mode -ne 'electron' -and @(Get-BpxProcs).Count) {
+#     $r = Request-BpxClose
+#     if ($r -eq 'NO_WINDOW') { return 'NO_WINDOW' }
+#   }
+#   return Confirm-BpxShutdown $DbPath
+# }
+#
+# # ------------------------------------------------------------------------------------------------- vitest
+# # No wrapper timeout on purpose: stopping a hung test process could make Playwright end the app it started (a forced
+# # kill). A hang runs into the job timeout instead, and the report then records FAIL:JOB_DID_NOT_COMPLETE.
+# function Invoke-BpxVitest([string]$File, [hashtable]$Vars, [string]$Label) {
+#   $json = Join-Path $BPXDIR "vitest-$Label.json"
+#   if (Test-Path -LiteralPath $json) { Remove-Item -LiteralPath $json -Force }
+#   $saved = @{}
+#   $all = @{ BPX_VITEST_JSON = $json; BPX_OUT = $BPXOUT } + $Vars
+#   foreach ($k in $all.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, [string]$all[$k]) }
+#   Push-Location $APPDIR
+#   $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+#   try {
+#     & npx vitest run -c vitest.packaged.config.ts $File 2>&1 | ForEach-Object { Write-Host "$_" }
+#     Write-Host "vitest ($Label) exit code: $LASTEXITCODE (results are read from the JSON report)"
+#   } finally {
+#     $ErrorActionPreference = $eap
+#     Pop-Location
+#     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+#   }
+#   return $json
+# }
+# # ID -> passed / failed / skipped / duplicate, or $null when the report is missing or unreadable.
+# function Get-BpxVitestMap([string]$Json) {
+#   if (-not (Test-Path -LiteralPath $Json)) { return $null }
+#   try { $j = Get-Content -LiteralPath $Json -Raw | ConvertFrom-Json } catch { return $null }
+#   $map = @{}
+#   foreach ($f in @(Get-Prop $j 'testResults')) {
+#     foreach ($t in @(Get-Prop $f 'assertionResults')) {
+#       $title = [string](Get-Prop $t 'title')
+#       if ($title -cmatch '^([A-Z][A-Z0-9]{0,5}) ') {
+#         $id = $Matches[1]
+#         $st = switch ([string](Get-Prop $t 'status')) { 'passed' { 'passed' } 'failed' { 'failed' } default { 'skipped' } }
+#         if ($map.ContainsKey($id)) { $map[$id] = 'duplicate' } else { $map[$id] = $st }
+#       }
+#     }
+#   }
+#   return $map
+# }
+# function Read-BpxRecord([string]$Name) {
+#   $f = Join-Path $BPXOUT "$Name.json"
+#   if (-not (Test-Path -LiteralPath $f)) { return $null }
+#   try { return Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { return $null }
+# }
+# # Maps one UI test to its check. Without a proven probe the result is always UNSUPPORTED (never PASS).
+# function Set-BpxFromVitest($Map, [string]$Id, [bool]$ProbeOk, [string]$ProbeReason, [string]$FailStatus = 'FAIL', [string]$FailCode = 'TEST_FAILED') {
+#   if ($null -eq $Map -or -not $Map.ContainsKey($Id) -or $Map[$Id] -eq 'duplicate') { Set-BpxResult $Id 'FAIL' 'JOB_DID_NOT_COMPLETE'; return 'missing' }
+#   $st = $Map[$Id]
+#   if (-not $ProbeOk -and $st -ne 'failed') { Set-BpxResult $Id 'UNSUPPORTED' $ProbeReason; return 'skipped' }
+#   switch ($st) {
+#     'passed' { Set-BpxResult $Id 'PASS'; return 'passed' }
+#     'failed' { Set-BpxResult $Id $FailStatus $FailCode; return 'failed' }
+#     default { Set-BpxResult $Id 'UNSUPPORTED' $ProbeReason; return 'skipped' }
+#   }
+# }
+# function Get-BpxProbe([string]$Label) {
+#   $p = Read-BpxRecord "probe-$Label"
+#   if ($p -and [bool](Get-Prop $p 'ok')) { return @{ Ok = $true; Mode = [string](Get-Prop $p 'mode'); Reason = '' } }
+#   $r = if ($p) { [string](Get-Prop $p 'reason') } else { 'PROBE_NOT_RUN' }
+#   return @{ Ok = $false; Mode = ''; Reason = $r }
+# }
+#
+# # ------------------------------------------------------------------------------------------------- installer
+# function Get-BpxShortcuts {
+#   $dirs = @((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $env:PUBLIC 'Desktop'),
+#     (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $env:USERPROFILE 'Desktop'))
+#   $out = @()
+#   foreach ($d in $dirs) {
+#     if (Test-Path -LiteralPath $d) {
+#       foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.lnk' -Recurse -Force -ErrorAction SilentlyContinue)) {
+#         $scope = if ($f.FullName.StartsWith($env:ProgramData, [StringComparison]::OrdinalIgnoreCase) -or $f.FullName.StartsWith($env:PUBLIC, [StringComparison]::OrdinalIgnoreCase)) { 'all-users' } else { 'per-user' }
+#         $place = if ($f.FullName -match '\\Desktop\\') { 'desktop' } else { 'startmenu' }
+#         $out += [pscustomobject]@{ Path = $f.FullName; Scope = $scope; Place = $place }
+#       }
+#     }
+#   }
+#   return $out
+# }
+# function Get-BpxLnkTarget([string]$Lnk) { $sh = New-Object -ComObject WScript.Shell; return [string]$sh.CreateShortcut($Lnk).TargetPath }
+# # Silent install. Returns @{ Ok; Code; Entry; Folder; Exe; NewShortcuts }.
+# function Install-Bpx {
+#   Assert-BpxExe setup
+#   $keysBefore = @(Get-BpxUninstallKeys | ForEach-Object Id)
+#   $lnkBefore = @(Get-BpxShortcuts | ForEach-Object Path)
+#   $p = Start-Process -FilePath $BPXSETUP -ArgumentList '/S' -PassThru
+#   $null = $p.Handle
+#   if (-not $p.WaitForExit(300000)) {
+#     # the installer itself (not the app) did not finish: it probably opened its window instead of installing silently
+#     Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+#     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+#     return @{ Ok = $false; Code = 'INSTALLER_NOT_SILENT' }
+#   }
+#   if ($p.ExitCode -ne 0) { return @{ Ok = $false; Code = "INSTALLER_EXIT_$($p.ExitCode)" } }
+#   $new = @(Get-BpxUninstallKeys | Where-Object { $keysBefore -notcontains $_.Id -and $_.DisplayName -eq 'BrainPharmX' })
+#   $lnk = @(Get-BpxShortcuts | Where-Object { $lnkBefore -notcontains $_.Path })
+#   $r = @{ Ok = $true; Code = ''; Entry = $null; Folder = ''; Exe = ''; NewShortcuts = $lnk; NewKeys = $new }
+#   if ($new.Count -eq 1) {
+#     $r.Entry = $new[0]
+#     $folder = $new[0].InstallLocation.Trim().Trim('"')
+#     if (-not $folder -and $new[0].DisplayIcon) { $folder = Split-Path -Parent (($new[0].DisplayIcon -split ',')[0].Trim().Trim('"')) }
+#     $r.Folder = $folder
+#     if ($folder) { $r.Exe = Join-Path $folder 'BrainPharmX.exe' }
+#   }
+#   return $r
+# }
+# # I02-I06 from an install result, returned (not recorded) so the reinstall (I18) can reuse it without overwriting.
+# function Get-BpxLayoutChecks($R) {
+#   $c = [ordered]@{}
+#   $keys = @($R.NewKeys) # not $R.Keys: on a hashtable that is the list of its own keys
+#   if ($keys.Count -ne 1) { $c.I02 = @{ S = 'FAIL'; C = "UNINSTALL_KEYS_$($keys.Count)" }; return $c }
+#   $k = $keys[0]
+#   if ($k.Root -like 'HKCU:*') { $c.I02 = @{ S = 'FAIL'; C = 'PER_USER_INSTALL' }; return $c }
+#   if (-not "$($k.DisplayVersion)".StartsWith($BPX.VersionPrefix)) { $c.I02 = @{ S = 'FAIL'; C = 'DISPLAY_VERSION' }; return $c }
+#   if (-not $k.UninstallString) { $c.I02 = @{ S = 'FAIL'; C = 'NO_UNINSTALL_STRING' }; return $c }
+#   $c.I02 = @{ S = 'PASS'; C = '' }
+#   Write-Host "install folder: $($R.Folder)"
+#   if (-not $R.Folder -or -not (Test-Path -LiteralPath $R.Exe)) { $c.I03 = @{ S = 'FAIL'; C = 'EXE_NOT_FOUND' }; return $c }
+#   $c.I03 = @{ S = 'PASS'; C = '' }
+#   $v = (Get-Item -LiteralPath $R.Exe).VersionInfo
+#   $c.I04 = if ($v.ProductName -ne $BPX.Product -or -not "$($v.ProductVersion)".StartsWith($BPX.VersionPrefix) -or $v.LegalCopyright -ne $BPX.Copyright) { @{ S = 'FAIL'; C = 'VERSION_INFO' } } else { @{ S = 'PASS'; C = '' } }
+#   $exeC = ConvertTo-BpxCanon $R.Exe
+#   foreach ($pair in @(@('I05', 'startmenu'), @('I06', 'desktop'))) {
+#     $hits = @($R.NewShortcuts | Where-Object { $_.Place -eq $pair[1] -and (ConvertTo-BpxCanon (Get-BpxLnkTarget $_.Path)) -eq $exeC })
+#     $c[$pair[0]] = if (-not $hits.Count) { @{ S = 'FAIL'; C = 'SHORTCUT_MISSING' } }
+#       elseif (@($hits | Where-Object Scope -eq 'all-users').Count) { @{ S = 'PASS'; C = '' } }
+#       else { @{ S = 'FINDING'; C = 'PER_USER_SHORTCUT' } }
+#   }
+#   return $c
+# }
+# # Records every ID in the list that has no result yet (dependents of a failed or unmet precondition).
+# function Set-BpxDependents([string[]]$Ids, [string]$Status, [string]$Code) {
+#   foreach ($id in $Ids) { if (-not (Get-BpxResult $id)) { Set-BpxResult $id $Status $Code } }
+# }
+# # Safe parsing of the discovered uninstall command; returns @{ Ok; Code; Path; Args }.
+# function Get-BpxUninstallCommand($Entry, [string]$Folder) {
+#   $raw = if ($Entry.QuietUninstallString) { $Entry.QuietUninstallString } else { $Entry.UninstallString }
+#   $quiet = [bool]$Entry.QuietUninstallString
+#   $raw = $raw.Trim()
+#   if ($raw.StartsWith('"')) { $end = $raw.IndexOf('"', 1); if ($end -lt 0) { return @{ Ok = $false; Code = 'UNEXPECTED_UNINSTALL_COMMAND' } }; $path = $raw.Substring(1, $end - 1); $rest = $raw.Substring($end + 1) }
+#   else { $m = [regex]::Match($raw, '^(.+?\.exe)(.*)$', 'IgnoreCase'); if (-not $m.Success) { return @{ Ok = $false; Code = 'UNEXPECTED_UNINSTALL_COMMAND' } }; $path = $m.Groups[1].Value; $rest = $m.Groups[2].Value }
+#   $folderC = (ConvertTo-BpxCanon $Folder) + '\'
+#   $ok = [IO.Path]::IsPathRooted($path) -and (ConvertTo-BpxCanon $path).StartsWith($folderC) -and (Test-Path -LiteralPath $path -PathType Leaf) -and
+#     ((Split-Path -Leaf $path) -match '^Uninstall[ A-Za-z0-9._-]*\.exe$') -and ($rest -match '^(\s*/[A-Za-z_?]+(=[A-Za-z0-9_]+)?)*\s*$')
+#   if (-not $ok) { return @{ Ok = $false; Code = 'UNEXPECTED_UNINSTALL_COMMAND' } }
+#   $uargs = @($rest.Trim() -split '\s+' | Where-Object { $_ })
+#   if (-not $quiet) { $uargs += '/S' }
+#   return @{ Ok = $true; Code = ''; Path = $path; Args = $uargs }
+# }
+# function Invoke-BpxUninstall($Cmd, $Entry, [string]$Folder, $Shortcuts) {
+#   $a = @{ FilePath = $Cmd.Path; PassThru = $true }
+#   if ($Cmd.Args.Count) { $a.ArgumentList = $Cmd.Args }
+#   $p = Start-Process @a
+#   $null = $p.Handle
+#   [void]$p.WaitForExit(180000)
+#   Write-Host "uninstaller exit code (not trusted on its own): $(if ($p.HasExited) { $p.ExitCode } else { 'still running' })"
+#   $until = (Get-Date).AddSeconds(180)
+#   do {
+#     $keyGone = -not @(Get-BpxUninstallKeys | Where-Object { $_.Id -eq $Entry.Id }).Count
+#     $folderGone = -not (Test-Path -LiteralPath $Folder)
+#     $lnkGone = -not @($Shortcuts | Where-Object { Test-Path -LiteralPath $_.Path }).Count
+#     $tempUn = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -match '^(Au_|Un)[A-Za-z0-9_]*\.exe$' }).Count
+#     if ($keyGone -and $folderGone -and $lnkGone -and -not $tempUn) { return 'OK' }
+#     Start-Sleep -Seconds 2
+#   } while ((Get-Date) -lt $until)
+#   return 'UNINSTALL_INCOMPLETE'
+# }
+# # The data-folder line of the app's start-up log (only the path is used; nothing else from the log is printed).
+# function Test-BpxLoggedDataFolder([string]$Root) {
+#   $log = Join-Path $Root 'logs\main.log'
+#   if (-not (Test-Path -LiteralPath $log)) { return 'LOG_MISSING' }
+#   $line = Get-Content -LiteralPath $log | Where-Object { $_ -match ' data folder (.+)$' } | Select-Object -Last 1
+#   if (-not $line -or $line -notmatch ' data folder (.+)$') { return 'LOG_LINE_MISSING' }
+#   if ((ConvertTo-BpxCanon $Matches[1].Trim()) -ne (ConvertTo-BpxCanon $Root)) { return 'DATA_FOLDER_UNEXPECTED' }
+#   return 'OK'
+# }
+#
+# # ------------------------------------------------------------------------------------------------- job output
+# function Publish-BpxResults([string[]]$HarnessIds = @()) {
+#   $s = Get-BpxState
+#   $parts = foreach ($id in $s.order) { "$id=$($s.values[$id])" }
+#   $line = (@($parts) -join ';')
+#   Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "results=$line"
+#   Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "`n| Check | Result |`n|---|---|"
+#   foreach ($id in $s.order) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "| $id | $($s.values[$id]) |" }
+#   $failing = @($s.order | Where-Object { $s.values[$_] -match '^(FAIL|BLOCKED)' })
+#   if ($HarnessIds.Count) { $failing = @($failing | Where-Object { $HarnessIds -contains $_ }) }
+#   if ($failing.Count) { Write-Host "failing checks: $($failing -join ', ')"; exit 1 }
+# }
+# ==== BPXLIB END ====
