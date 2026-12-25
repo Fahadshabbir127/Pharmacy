@@ -1,0 +1,143 @@
+# Stage 1 of the Windows EXE verification: checks the exact CI artifact of run 51739169833 (built from 32535ba, the
+# tree now on main) without running it. Nothing is installed or executed, no database is created, nothing is uploaded
+# and nothing is published. The repository is not checked out, and no third-party or marketplace action is used:
+# the artifact is fetched by its ID through the GitHub REST API with the job's own read-only token.
+# Runs only when started by hand (workflow_dispatch).
+name: windows-exe-verify
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-exe-verify
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  ARTIFACT_ID: "17831143344"
+  ARTIFACT_NAME: brainpharmx-windows-x64
+  SOURCE_RUN_ID: "51739169833"
+  SOURCE_HEAD_SHA: 32535ba2b32872821b76d9e51dd11b70ee46b639
+  SETUP_EXE: BrainPharmX-1.0.0-x64-setup.exe
+  PORTABLE_EXE: BrainPharmX-1.0.0-x64-portable.exe
+  SUMS_FILE: SHA256SUMS.txt
+  SETUP_SHA256: 1c01af48e1a65f8aee010543650510887b405462840bebc245d0045af2ca1973
+  PORTABLE_SHA256: d654d8e8faf82ba646d4be8bc23bfd4b0297c5cb7ba1e3545af4b748300cb61e
+  EXPECTED_PRODUCT_NAME: BrainPharmX
+  EXPECTED_VERSION_PREFIX: 1.0.0
+
+jobs:
+  verify-artifact:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Runner
+        run: |
+          "Runner image: $env:ImageOS $env:ImageVersion"
+          "Windows: $([System.Environment]::OSVersion.VersionString)"
+          "PowerShell: $($PSVersionTable.PSVersion)"
+
+      - name: Artifact metadata (exact ID, source run and commit)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $a = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID" -Headers $headers
+          "Artifact: $($a.name) id=$($a.id) size=$($a.size_in_bytes) expired=$($a.expired) expires=$($a.expires_at)"
+          "Source run: $($a.workflow_run.id) head=$($a.workflow_run.head_sha)"
+          if ($a.name -ne $env:ARTIFACT_NAME) { throw "artifact name is '$($a.name)', expected '$env:ARTIFACT_NAME'" }
+          if ($a.expired) { throw 'the artifact has expired' }
+          if ("$($a.workflow_run.id)" -ne $env:SOURCE_RUN_ID) { throw "artifact comes from run $($a.workflow_run.id), expected $env:SOURCE_RUN_ID" }
+          if ($a.workflow_run.head_sha -ne $env:SOURCE_HEAD_SHA) { throw "artifact was built from $($a.workflow_run.head_sha), expected $env:SOURCE_HEAD_SHA" }
+          "| Check | Result |" >> $env:GITHUB_STEP_SUMMARY
+          "|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          "| Artifact $env:ARTIFACT_NAME ($env:ARTIFACT_ID) from run $env:SOURCE_RUN_ID, commit $($env:SOURCE_HEAD_SHA.Substring(0,7)) | PASS (expires $($a.expires_at)) |" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Download and extract (files are only read, never run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'bpx-artifact'
+          $zip = Join-Path $env:RUNNER_TEMP 'bpx-artifact.zip'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip" -Headers $headers -OutFile $zip
+          "Downloaded zip: $((Get-Item $zip).Length) bytes, SHA-256 $((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())"
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          "BPX_DIR=$dir" >> $env:GITHUB_ENV
+
+      - name: The artifact holds exactly the three expected files
+        run: |
+          $expected = @($env:SETUP_EXE, $env:PORTABLE_EXE, $env:SUMS_FILE) | Sort-Object
+          $actual = @(Get-ChildItem -Path $env:BPX_DIR -Recurse -File | ForEach-Object { $_.FullName.Substring($env:BPX_DIR.Length).TrimStart('\') }) | Sort-Object
+          "Files in the artifact:"
+          Get-ChildItem -Path $env:BPX_DIR -Recurse -File | ForEach-Object { "  $($_.Name)  $($_.Length) bytes" }
+          if (Compare-Object $expected $actual) { throw "unexpected file list: $($actual -join ', ') (expected: $($expected -join ', '))" }
+          "| Exactly 3 files: $($expected -join ', ') | PASS |" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: SHA-256 of both EXEs (against the approved values and SHA256SUMS.txt)
+        run: |
+          $sums = @{}
+          Get-Content (Join-Path $env:BPX_DIR $env:SUMS_FILE) | ForEach-Object {
+            if ($_ -match '^([0-9a-f]{64})\s+(\S+)$') { $sums[$Matches[2]] = $Matches[1] }
+          }
+          "SHA256SUMS.txt lists: $(($sums.Keys | Sort-Object) -join ', ')  (the .blockmap is listed but was not uploaded; expected)"
+          foreach ($pair in @(@($env:SETUP_EXE, $env:SETUP_SHA256), @($env:PORTABLE_EXE, $env:PORTABLE_SHA256))) {
+            $name = $pair[0]; $want = $pair[1]
+            $got = (Get-FileHash (Join-Path $env:BPX_DIR $name) -Algorithm SHA256).Hash.ToLower()
+            "$name"
+            "  actual:          $got"
+            "  approved:        $want"
+            "  SHA256SUMS.txt:  $($sums[$name])"
+            if ($got -ne $want) { throw "$name does not match the approved SHA-256" }
+            if ($sums[$name] -ne $want) { throw "SHA256SUMS.txt does not list the approved SHA-256 for $name" }
+            "| SHA-256 $name = approved value and SHA256SUMS.txt | PASS |" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Product and version information (read from the file; not run)
+        run: |
+          foreach ($name in @($env:SETUP_EXE, $env:PORTABLE_EXE)) {
+            $v = (Get-Item (Join-Path $env:BPX_DIR $name)).VersionInfo
+            "$name"
+            "  ProductName:     $($v.ProductName)"
+            "  ProductVersion:  $($v.ProductVersion)"
+            "  FileVersion:     $($v.FileVersion)"
+            "  FileDescription: $($v.FileDescription)"
+            "  CompanyName:     $($v.CompanyName)"
+            "  LegalCopyright:  $($v.LegalCopyright)"
+            $problems = @()
+            if ($v.ProductName -ne $env:EXPECTED_PRODUCT_NAME) { $problems += "ProductName '$($v.ProductName)'" }
+            if (-not "$($v.ProductVersion)".StartsWith($env:EXPECTED_VERSION_PREFIX)) { $problems += "ProductVersion '$($v.ProductVersion)'" }
+            if (-not "$($v.FileVersion)".StartsWith($env:EXPECTED_VERSION_PREFIX)) { $problems += "FileVersion '$($v.FileVersion)'" }
+            if ($problems) { throw "$name has unexpected version information: $($problems -join '; ') (expected product $env:EXPECTED_PRODUCT_NAME, version $env:EXPECTED_VERSION_PREFIX)" }
+            "| $name product/version: $($v.ProductName) $($v.ProductVersion) (file $($v.FileVersion)) | PASS |" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Authenticode signature status (recorded; NotSigned is expected)
+        run: |
+          foreach ($name in @($env:SETUP_EXE, $env:PORTABLE_EXE)) {
+            $s = Get-AuthenticodeSignature -FilePath (Join-Path $env:BPX_DIR $name)
+            $signer = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '(none)' }
+            "$name  status=$($s.Status)  signer=$signer"
+            $note = if ("$($s.Status)" -eq 'NotSigned') { 'NotSigned (expected)' } else { "$($s.Status): differs from the expected NotSigned, review" }
+            "| Authenticode $name | $note |" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Report
+        run: |
+          ''
+          '================ BrainPharmX Windows EXE verification (Stage 1) ================'
+          "Artifact $env:ARTIFACT_NAME ($env:ARTIFACT_ID), run $env:SOURCE_RUN_ID, commit $env:SOURCE_HEAD_SHA"
+          'Checked: metadata, exact file list, both SHA-256 values, product/version info, Authenticode status.'
+          'Not done in this stage: no EXE was run or installed, no database was created, nothing was uploaded.'
+          'All checks passed (any failure stops the job before this step).'
+          '==============================================================================='
+          '' >> $env:GITHUB_STEP_SUMMARY
+          '**All Stage 1 checks passed.** No EXE was run or installed; no database was created; nothing was uploaded.' >> $env:GITHUB_STEP_SUMMARY
