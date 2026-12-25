@@ -136,7 +136,9 @@ describe.runIf(PHASE === 'root1')('packaged smoke, root 1', () => {
     const before = await balance(CUSTOMER);
     const customer = ((await api('GET', '/customers')).body as any[]).find((c) => c.name === CUSTOMER);
     await cartAndPay(1);
-    const total = Number((await w.locator('[data-testid="server-grand-total"]').innerText()).replace(/[^0-9.]/g, ''));
+    // shown as "Rs. 60.00" (BillingScreen): drop the "Rs." prefix first, or its dot turns the number into ".60.00" (NaN)
+    const total = Number((await w.locator('[data-testid="server-grand-total"]').innerText()).trim().replace(/^Rs\.\s*/, '').replace(/,/g, ''));
+    expect(Number.isFinite(total) && total > 0, 'grand total read from the payment window').toBe(true);
     await w.selectOption('select[aria-label="Payment customer"]', String(customer.id));
     await w.click('button:has-text("Full Udhar (")');
     await expect.poll(async () => w.locator('button:has-text("Complete Sale & Print Receipt")').isEnabled()).toBe(true);
