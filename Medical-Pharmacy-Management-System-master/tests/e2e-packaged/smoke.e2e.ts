@@ -95,6 +95,12 @@ describe.runIf(PHASE === 'root1')('packaged smoke, root 1', () => {
     await w.click('button:has-text("Confirm Stock-In & Update Inventory")');
     const after = await until(() => productRow(PRODUCT.name), (v) => Number(v?.stock) === 15);
     expect(Number(after.stock)).toBe(15);
+    // A saved stock-in opens the Purchase Order preview (PurchaseOrderModal: a full-window "fixed inset-0" overlay)
+    // that covers the sidebar. Close it with its X button, the button right after "Print / Download PDF".
+    const po = w.locator('div.fixed.inset-0').filter({ has: w.locator('button[title="Print or Save as PDF"]') });
+    await po.waitFor({ state: 'visible', timeout: 30_000 });
+    await po.locator('button[title="Print or Save as PDF"] + button').click();
+    await po.waitFor({ state: 'detached', timeout: 30_000 });
   });
 
   /** Adds the product to the POS cart, sets the quantity, opens the payment window. */

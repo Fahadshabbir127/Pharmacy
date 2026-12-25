@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -279,7 +279,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -525,7 +525,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -773,7 +773,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -933,7 +933,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '82b1a7ea6775cd9aa10c6f453f543d2aadc438fa4d0d90ab01d7357454e802d8') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1656,10 +1656,10 @@ jobs:
 #   $keys = @($A.Keys) + @($B.Keys) | Sort-Object -Unique
 #   $out = @()
 #   foreach ($k in $keys) {
-#     $a = if ($A.Contains($k)) { $A[$k] } else { $null }
-#     $b = if ($B.Contains($k)) { $B[$k] } else { $null }
-#     $sa = if ($a) { [string]$a.Status } else { 'MISSING' }
-#     $sb = if ($b) { [string]$b.Status } else { 'MISSING' }
+#     $ea = if ($A.Contains($k)) { $A[$k] } else { $null }
+#     $eb = if ($B.Contains($k)) { $B[$k] } else { $null }
+#     $sa = if ($ea) { [string]$ea.Status } else { 'MISSING' }
+#     $sb = if ($eb) { [string]$eb.Status } else { 'MISSING' }
 #     # an entry missing from one snapshot under a folder that could not be listed there is indeterminate
 #     foreach ($side in @(@{ s = $sa; snap = $A; n = 'a' }, @{ s = $sb; snap = $B; n = 'b' })) {
 #       if ($side.s -eq 'MISSING' -and @($side.snap.Values | Where-Object { [bool]$_.EnumFailed -and $k.StartsWith([string]$_.Path + '\') }).Count) {
@@ -1674,18 +1674,18 @@ jobs:
 #     elseif ($sa -eq 'OK' -and $sb -eq 'ABSENT') { $kind = 'DELETED' }
 #     elseif ($sa -ne 'OK' -or $sb -ne 'OK') { $kind = 'INDETERMINATE'; $reason = 'READ'; if ($sa -ne $sb) { $fields += 'READ_STATUS_CHANGED' } }
 #     else {
-#       if ([string]$a.Type -ne [string]$b.Type) { $kind = 'TYPE_CHANGED' }
+#       if ([string]$ea.Type -ne [string]$eb.Type) { $kind = 'TYPE_CHANGED' }
 #       else {
-#         $cf = @($content | Where-Object { [string]$a[$_] -ne [string]$b[$_] -and [string]$a[$_] -ne 'NOT_VERIFIABLE' -and [string]$b[$_] -ne 'NOT_VERIFIABLE' })
-#         $mf = @($meta | Where-Object { [string]$a[$_] -ne [string]$b[$_] -and [string]$a[$_] -ne 'NOT_VERIFIABLE' -and [string]$b[$_] -ne 'NOT_VERIFIABLE' })
+#         $cf = @($content | Where-Object { [string]$ea[$_] -ne [string]$eb[$_] -and [string]$ea[$_] -ne 'NOT_VERIFIABLE' -and [string]$eb[$_] -ne 'NOT_VERIFIABLE' })
+#         $mf = @($meta | Where-Object { [string]$ea[$_] -ne [string]$eb[$_] -and [string]$ea[$_] -ne 'NOT_VERIFIABLE' -and [string]$eb[$_] -ne 'NOT_VERIFIABLE' })
 #         if ($cf.Count) { $kind = 'CONTENT_CHANGED'; $fields = $cf + $mf }
 #         elseif ($mf.Count) {
-#           if ($mf.Count -eq 1 -and $mf[0] -eq 'Mtime' -and $a.Type -eq 'Directory' -and ($ExemptMtimeDirs -contains $k)) { $kind = 'EXPECTED_HARNESS_DIR_TIMESTAMP' }
+#           if ($mf.Count -eq 1 -and $mf[0] -eq 'Mtime' -and $ea.Type -eq 'Directory' -and ($ExemptMtimeDirs -contains $k)) { $kind = 'EXPECTED_HARNESS_DIR_TIMESTAMP' }
 #           else { $kind = 'METADATA_CHANGED'; $fields = $mf }
 #         }
-#         elseif ([string]$a.Streams -eq 'NOT_VERIFIABLE' -or [string]$b.Streams -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'ADS' }
-#         elseif ([string]$a.FileId -eq 'NOT_VERIFIABLE' -or [string]$b.FileId -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'FILE_ID' }
-#         if ([bool]$a.EnumFailed -ne [bool]$b.EnumFailed) { $kind = 'INDETERMINATE'; $reason = 'READ'; $fields += 'READ_STATUS_CHANGED' }
+#         elseif ([string]$ea.Streams -eq 'NOT_VERIFIABLE' -or [string]$eb.Streams -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'ADS' }
+#         elseif ([string]$ea.FileId -eq 'NOT_VERIFIABLE' -or [string]$eb.FileId -eq 'NOT_VERIFIABLE') { $kind = 'INDETERMINATE'; $reason = 'FILE_ID' }
+#         if ([bool]$ea.EnumFailed -ne [bool]$eb.EnumFailed) { $kind = 'INDETERMINATE'; $reason = 'READ'; $fields += 'READ_STATUS_CHANGED' }
 #       }
 #     }
 #     if ($kind -ne 'UNCHANGED') { $out += [pscustomobject]@{ Path = $k; Kind = $kind; Fields = ($fields -join '_'); Reason = $reason } }
@@ -1932,6 +1932,31 @@ jobs:
 #   if (-not $quiet) { $uargs += '/S' }
 #   return @{ Ok = $true; Code = ''; Path = $path; Args = $uargs }
 # }
+# # One safe line of text for the log: control characters replaced, length capped (names and relative paths only).
+# function ConvertTo-BpxSafeText([string]$Text, [int]$Max = 120) {
+#   $t = $Text -replace '[\x00-\x1f\x7f]', '?'
+#   if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) + '...' }
+#   return $t
+# }
+# # Called only when the uninstall wait ran out: reports each of the four conditions separately, with names only
+# # (no file contents, no other registry data, no full user paths). It changes nothing.
+# function Write-BpxUninstallDiagnosis($Entry, [string]$Folder, $Shortcuts) {
+#   $key = @(Get-BpxUninstallKeys | Where-Object { $_.Id -eq $Entry.Id })
+#   Write-Host ("uninstall diagnosis: registry key: {0}" -f $(if ($key.Count) { 'STILL PRESENT (' + (ConvertTo-BpxSafeText ([string](Get-Prop $Entry 'Key'))) + ')' } else { 'removed' }))
+#   if (Test-Path -LiteralPath $Folder) {
+#     $left = @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20)
+#     Write-Host ("uninstall diagnosis: install folder: STILL PRESENT, {0} entr{1} shown (at most 20)" -f $left.Count, $(if ($left.Count -eq 1) { 'y' } else { 'ies' }))
+#     foreach ($f in $left) { Write-Host ("uninstall diagnosis:   left: {0}{1}" -f (ConvertTo-BpxSafeText ([IO.Path]::GetRelativePath($Folder, $f.FullName))), $(if ($f.PSIsContainer) { '\' } else { '' })) }
+#     $inFolder = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
+#     Write-Host ("uninstall diagnosis:   processes running from the install folder: {0}{1}" -f $inFolder.Count, $(if ($inFolder.Count) { ' -> ' + (($inFolder | ForEach-Object { ConvertTo-BpxSafeText ([string]$_.Name) 60 }) -join ', ') } else { '' }))
+#   } else { Write-Host 'uninstall diagnosis: install folder: removed' }
+#   $lnk = @($Shortcuts | Where-Object { Test-Path -LiteralPath $_.Path })
+#   Write-Host ("uninstall diagnosis: shortcuts: {0}" -f $(if ($lnk.Count) { 'STILL PRESENT -> ' + (($lnk | ForEach-Object { '{0} ({1}, {2})' -f (ConvertTo-BpxSafeText (Split-Path -Leaf $_.Path) 80), (Get-Prop $_ 'Scope'), (Get-Prop $_ 'Place') }) -join ', ') } else { 'removed' }))
+#   # every process named like an NSIS uninstaller copy, wherever it runs, and whether the wait loop's TEMP check saw it
+#   $un = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(Au_|Un)[A-Za-z0-9_]*\.exe$' })
+#   $desc = @($un | ForEach-Object { '{0} (under TEMP: {1})' -f (ConvertTo-BpxSafeText ([string]$_.Name) 60), $(if ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { 'yes' } else { 'no' }) })
+#   Write-Host ("uninstall diagnosis: temporary uninstaller process: {0}" -f $(if ($un.Count) { 'RUNNING -> ' + ($desc -join ', ') } else { 'none' }))
+# }
 # function Invoke-BpxUninstall($Cmd, $Entry, [string]$Folder, $Shortcuts) {
 #   $a = @{ FilePath = $Cmd.Path; PassThru = $true }
 #   if ($Cmd.Args.Count) { $a.ArgumentList = $Cmd.Args }
@@ -1948,6 +1973,8 @@ jobs:
 #     if ($keyGone -and $folderGone -and $lnkGone -and -not $tempUn) { return 'OK' }
 #     Start-Sleep -Seconds 2
 #   } while ((Get-Date) -lt $until)
+#   # diagnosis only: it can never change the result
+#   try { Write-BpxUninstallDiagnosis $Entry $Folder $Shortcuts } catch { Write-Host "uninstall diagnosis failed: $($_.Exception.GetType().Name)" }
 #   return 'UNINSTALL_INCOMPLETE'
 # }
 # # The data-folder line of the app's start-up log (only the path is used; nothing else from the log is printed).
