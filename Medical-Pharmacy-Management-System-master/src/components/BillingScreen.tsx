@@ -1,5 +1,6 @@
 import { PRODUCT_NAME, storeNameOf } from '../lib/branding';
 import React, { useState, useEffect, useRef } from 'react';
+import { selectOnFocus } from '../lib/selectOnFocus';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Product, Category, Customer, CartItem, SaleHeader, SystemSettings } from '../types';
 import { api, ApiError, getCurrentUser, SaleQuote } from '../lib/api';
@@ -81,6 +82,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
     </>
   );
   const [submittingSale, setSubmittingSale] = useState<boolean>(false);
+  // a cart quantity field the user has emptied while typing (shown empty; the cart is unchanged until a number is typed)
+  const [emptyQtyId, setEmptyQtyId] = useState<number | null>(null);
 
   // New Customer Quick Modal
   const [showAddCustomerModal, setShowAddCustomerModal] = useState<boolean>(false);
@@ -1328,9 +1331,20 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ settings, onRefres
                         type="number"
                         min="1"
                         max={sellableOf(item.product)}
-                        value={item.quantity}
-                        onChange={(e) => setDirectCartQuantity(item.product.id, parseInt(e.target.value, 10))}
-                        onFocus={(e) => e.target.select()}
+                        value={emptyQtyId === item.product.id ? '' : item.quantity}
+                        onChange={(e) => {
+                          // emptied while typing: wait for the next digit instead of jumping back to 1
+                          if (e.target.value === '') { setEmptyQtyId(item.product.id); return; }
+                          setEmptyQtyId(null);
+                          setDirectCartQuantity(item.product.id, parseInt(e.target.value, 10));
+                        }}
+                        onMouseDown={selectOnFocus.onMouseDown}
+                        onMouseUp={selectOnFocus.onMouseUp}
+                        onFocus={selectOnFocus.onFocus}
+                        onBlur={(e) => {
+                          selectOnFocus.onBlur(e);
+                          if (emptyQtyId === item.product.id) setEmptyQtyId(null); // left empty: the quantity stays as it was
+                        }}
                         className="w-12 bg-white text-slate-900 font-black text-xs py-0.5 px-1 text-center border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-emerald-600 font-mono"
                         title="Click to type quantity manually"
                       />

@@ -1,5 +1,5 @@
 import { exportToExcel } from '../lib/excel';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 import { useLiveRefresh } from '../lib/useLiveRefresh';
 import { DashboardStats } from '../types';
@@ -23,6 +23,11 @@ export const ReportsScreen: React.FC<{ active?: boolean }> = ({ active = true })
   const [topProducts, setTopProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [groupBy, setGroupBy] = useState<'daily' | 'monthly' | 'yearly'>('daily');
+  const [reportError, setReportError] = useState('');
+  // the Refresh button: one reload at a time, a visible spin and the time of the last successful reload
+  const refreshingRef = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
 
   // Date Filters
   const [startDate, setStartDate] = useState<string>(
@@ -49,10 +54,32 @@ export const ReportsScreen: React.FC<{ active?: boolean }> = ({ active = true })
       setStats(dashStats);
       setSalesReport(sReport);
       setTopProducts(topProds);
-    } catch (err) {
+      setReportError('');
+      return true;
+    } catch (err: any) {
       console.error('Error fetching report data:', err);
+      // the last figures stay on screen; a failed live refresh does not raise a message by itself
+      if (!silent) setReportError(err?.message || 'Failed to load report data');
+      return false;
     } finally {
       if (!silent) setLoading(false);
+    }
+  };
+
+  /** The Refresh button: reloads with the current dates and grouping (it changes none of them). */
+  const handleManualRefresh = async () => {
+    if (refreshingRef.current) return; // a reload is already running
+    refreshingRef.current = true;
+    setRefreshing(true);
+    const started = Date.now();
+    try {
+      const ok = await fetchReportData();
+      const wait = 400 - (Date.now() - started); // keep the spin visible: the local server answers in milliseconds
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (ok) setRefreshedAt(new Date());
+    } finally {
+      refreshingRef.current = false;
+      setRefreshing(false);
     }
   };
 
@@ -96,14 +123,29 @@ export const ReportsScreen: React.FC<{ active?: boolean }> = ({ active = true })
             <Download className="w-4 h-4" />
             <span>Export Excel (.xlsx)</span>
           </button>
+          {refreshedAt && (
+            <span data-testid="reports-refreshed-at" className="text-[10px] text-slate-400 shrink-0">
+              Updated {refreshedAt.toLocaleTimeString()}
+            </span>
+          )}
           <button
-            onClick={fetchReportData}
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            aria-label="Refresh reports"
+            aria-busy={refreshing}
+            title="Refresh"
+            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 disabled:opacity-60"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
+
+      {reportError && (
+        <div role="alert" data-testid="reports-error" className="bg-rose-950/40 border border-rose-800 text-rose-300 p-3 rounded-xl text-xs">
+          Could not load the reports: {reportError}
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       {stats && (
