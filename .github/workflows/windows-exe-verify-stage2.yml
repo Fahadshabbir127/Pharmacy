@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -279,7 +279,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -441,10 +441,12 @@ jobs:
           $ids = @('C', 'D', 'E1', 'E2')
           $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
           $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          $launched = (Get-Date).AddSeconds(-5)
           try { $p = Start-Process -FilePath $inst.Exe -ArgumentList '--remote-debugging-port=9342' -Credential $cred -LoadUserProfile -PassThru }
           catch { Set-BpxDependents $ids 'UNSUPPORTED' 'OTHER_USER_NO_DESKTOP'; exit 0 }
           Start-Sleep -Seconds 20
           $mine = @(Get-CimInstance Win32_Process -Filter "Name='BrainPharmX.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'bpxtestB' })
+          try { Write-BpxSecondStartDiagnosis $p $launched } catch { Write-Host "second-account start diagnosis failed: $($_.Exception.GetType().Name)" } # diagnosis only: C, D and E are decided as before
           if (-not $mine.Count) { Set-BpxResult C 'FINDING' 'NOT_STARTED'; Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'APP_NOT_STARTED' }
           else {
             Set-BpxResult C 'FINDING' 'STARTED'
@@ -525,7 +527,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -689,10 +691,12 @@ jobs:
           $ids = @('C', 'D', 'E1', 'E2', 'E3')
           $inst = Get-Content -LiteralPath (Join-Path $BPXDIR 'install.json') -Raw | ConvertFrom-Json
           $cred = [pscredential]::new('bpxtestB', (ConvertTo-SecureString $env:BPX_SECOND_PASSWORD -AsPlainText -Force))
+          $launched = (Get-Date).AddSeconds(-5)
           try { $p = Start-Process -FilePath $inst.Exe -ArgumentList '--remote-debugging-port=9342' -Credential $cred -LoadUserProfile -PassThru }
           catch { Set-BpxDependents $ids 'UNSUPPORTED' 'OTHER_USER_NO_DESKTOP'; exit 0 }
           Start-Sleep -Seconds 20
           $mine = @(Get-CimInstance Win32_Process -Filter "Name='BrainPharmX.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'bpxtestB' })
+          try { Write-BpxSecondStartDiagnosis $p $launched } catch { Write-Host "second-account start diagnosis failed: $($_.Exception.GetType().Name)" } # diagnosis only: C, D and E are decided as before
           if (-not $mine.Count) { Set-BpxResult C 'FINDING' 'NOT_STARTED'; Set-BpxDependents @('D', 'E1', 'E2', 'E3') 'UNSUPPORTED' 'APP_NOT_STARTED' }
           else {
             Set-BpxResult C 'FINDING' 'STARTED'
@@ -773,7 +777,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -933,7 +937,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1589,6 +1593,9 @@ jobs:
 #   return ('OTHER_{0:X8}' -f $hr)
 # }
 # function Get-BpxEntry($Item, $Caps) {
+#   # Values of an enumerated FileSystemInfo are pre-cached and may be stale on NTFS (FindFirstFileW and
+#   # FileSystemInfo.LastWriteTimeUtc documentation): read them fresh. If Refresh fails, the cached values are kept.
+#   try { $Item.Refresh() } catch { }
 #   $path = $Item.FullName
 #   $isReparse = [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 #   $type = if ($isReparse) { 'Reparse' } elseif ($Item.PSIsContainer) { 'Directory' } else { 'File' }
@@ -1719,14 +1726,32 @@ jobs:
 #     'backup-password.enc', 'certs\cert.pem', 'certs\key.enc', 'certs\key.pem', 'data\backups', 'data\backups\.work', 'data\backups\encrypted', 'logs') |
 #     ForEach-Object { Join-Path $Root $_ }
 # }
+# # The second (synthetic) test account's profile folders, used only to label paths in the log.
+# $BPX_USER2_LOCAL = 'C:\Users\bpxtestB\AppData\Local'
+# $BPX_USER2_ROAMING = 'C:\Users\bpxtestB\AppData\Roaming'
+# # A safe label for a path in the log: a known root (the data root, the runner account's AppData folders, the second
+# # account's AppData folders) plus the path beneath it. Anything else is '<other>'. User names never appear.
+# function Get-BpxPathLabel([string]$Path, [string]$Root) {
+#   $sep = [IO.Path]::DirectorySeparatorChar
+#   $c = ConvertTo-BpxCanon $Path
+#   $bases = @(@('<root>', $Root), @('<user2-local>', $BPX_USER2_LOCAL), @('<user2-roaming>', $BPX_USER2_ROAMING),
+#     @('<localappdata>', $env:LOCALAPPDATA), @('<appdata>', $env:APPDATA))
+#   foreach ($b in $bases) {
+#     if (-not $b[1]) { continue }
+#     $bc = ConvertTo-BpxCanon $b[1]
+#     if ($c -eq $bc) { return $b[0] }
+#     if ($c.StartsWith($bc + $sep)) { return $b[0] + $c.Substring($bc.Length) }
+#   }
+#   return '<other>'
+# }
 # # Writes the differences to the job summary AND to the log (the job summary cannot be read through the API).
-# # Paths only relative to the data root ('<other>' outside it), plus the kind and the changed field names; never content.
+# # Paths only as labelled relative paths (Get-BpxPathLabel), plus the kind and the changed field names; never content.
+# # Every difference is listed (up to 40); none is suppressed or exempted here.
 # function Write-BpxDiffSummary($Diffs, [string]$Title, [string]$Root) {
-#   $rootC = ConvertTo-BpxCanon $Root
 #   Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "`n**$Title**: $(@($Diffs).Count) difference(s)"
 #   Write-Host "diff summary: ${Title}: $(@($Diffs).Count) difference(s) (at most 40 listed)"
 #   foreach ($d in @($Diffs | Select-Object -First 40)) {
-#     $rel = if ($d.Path.StartsWith($rootC)) { '<root>' + $d.Path.Substring($rootC.Length) } else { '<other>' }
+#     $rel = Get-BpxPathLabel ([string]$d.Path) $Root
 #     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("- {0} {1} {2}" -f $d.Kind, $rel, $d.Fields)
 #     Write-Host ("diff summary:   {0} {1} {2}" -f (ConvertTo-BpxSafeText ([string]$d.Kind) 40), (ConvertTo-BpxSafeText $rel 160), (ConvertTo-BpxSafeText ([string]$d.Fields) 120))
 #   }
@@ -1945,17 +1970,33 @@ jobs:
 #   if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) + '...' }
 #   return $t
 # }
+# # Lists a folder recursively WITHOUT hiding errors: the entries, the errors (only their exception type names are
+# # reported) and the folder's own attributes.
+# function Get-BpxDirListing([string]$Dir) {
+#   $enumErrors = @()
+#   $items = @(Get-ChildItem -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable enumErrors)
+#   $errs = @($enumErrors)
+#   $types = (@($errs | ForEach-Object { if ($_.Exception) { $_.Exception.GetType().Name } else { 'Unknown' } } | Group-Object | ForEach-Object { '{0} x{1}' -f $_.Name, $_.Count }) -join ', ')
+#   $attr = try { [string](Get-Item -LiteralPath $Dir -Force -ErrorAction Stop).Attributes } catch { 'unreadable (' + $_.Exception.GetType().Name + ')' }
+#   return @{ Entries = $items; Errors = $errs; ErrorTypes = (ConvertTo-BpxSafeText $types 200); Attributes = (ConvertTo-BpxSafeText $attr 120) }
+# }
 # # Called only when the uninstall wait ran out: reports each of the four conditions separately, with names only
 # # (no file contents, no other registry data, no full user paths). It changes nothing.
 # function Write-BpxUninstallDiagnosis($Entry, [string]$Folder, $Shortcuts) {
 #   $key = @(Get-BpxUninstallKeys | Where-Object { $_.Id -eq $Entry.Id })
 #   Write-Host ("uninstall diagnosis: registry key: {0}" -f $(if ($key.Count) { 'STILL PRESENT (' + (ConvertTo-BpxSafeText ([string](Get-Prop $Entry 'Key'))) + ')' } else { 'removed' }))
 #   if (Test-Path -LiteralPath $Folder) {
-#     $left = @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20)
-#     Write-Host ("uninstall diagnosis: install folder: STILL PRESENT, {0} entr{1} shown (at most 20)" -f $left.Count, $(if ($left.Count -eq 1) { 'y' } else { 'ies' }))
-#     foreach ($f in $left) { Write-Host ("uninstall diagnosis:   left: {0}{1}" -f (ConvertTo-BpxSafeText ([IO.Path]::GetRelativePath($Folder, $f.FullName))), $(if ($f.PSIsContainer) { '\' } else { '' })) }
+#     $l = Get-BpxDirListing $Folder
+#     Write-Host ("uninstall diagnosis: install folder: STILL PRESENT, {0} entr{1}, {2} enumeration error(s){3}; attributes: {4}" -f $l.Entries.Count, $(if ($l.Entries.Count -eq 1) { 'y' } else { 'ies' }), $l.Errors.Count, $(if ($l.Errors.Count) { ' (' + $l.ErrorTypes + ')' } else { '' }), $l.Attributes)
+#     foreach ($f in @($l.Entries | Select-Object -First 20)) { Write-Host ("uninstall diagnosis:   left: {0}{1}" -f (ConvertTo-BpxSafeText ([IO.Path]::GetRelativePath($Folder, $f.FullName))), $(if ($f.PSIsContainer) { '\' } else { '' })) }
 #     $inFolder = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
 #     Write-Host ("uninstall diagnosis:   processes running from the install folder: {0}{1}" -f $inFolder.Count, $(if ($inFolder.Count) { ' -> ' + (($inFolder | ForEach-Object { ConvertTo-BpxSafeText ([string]$_.Name) 60 }) -join ', ') } else { '' }))
+#     # check again later: a folder marked for deletion disappears once its last handle closes
+#     Start-Sleep -Seconds 30
+#     if (Test-Path -LiteralPath $Folder) {
+#       $l2 = Get-BpxDirListing $Folder
+#       Write-Host ("uninstall diagnosis:   30 s later: STILL PRESENT, {0} entr{1}, {2} enumeration error(s){3}; attributes: {4}" -f $l2.Entries.Count, $(if ($l2.Entries.Count -eq 1) { 'y' } else { 'ies' }), $l2.Errors.Count, $(if ($l2.Errors.Count) { ' (' + $l2.ErrorTypes + ')' } else { '' }), $l2.Attributes)
+#     } else { Write-Host 'uninstall diagnosis:   30 s later: removed' }
 #   } else { Write-Host 'uninstall diagnosis: install folder: removed' }
 #   $lnk = @($Shortcuts | Where-Object { Test-Path -LiteralPath $_.Path })
 #   Write-Host ("uninstall diagnosis: shortcuts: {0}" -f $(if ($lnk.Count) { 'STILL PRESENT -> ' + (($lnk | ForEach-Object { '{0} ({1}, {2})' -f (ConvertTo-BpxSafeText (Split-Path -Leaf $_.Path) 80), (Get-Prop $_ 'Scope'), (Get-Prop $_ 'Place') }) -join ', ') } else { 'removed' }))
@@ -1963,6 +2004,27 @@ jobs:
 #   $un = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(Au_|Un)[A-Za-z0-9_]*\.exe$' })
 #   $desc = @($un | ForEach-Object { '{0} (under TEMP: {1})' -f (ConvertTo-BpxSafeText ([string]$_.Name) 60), $(if ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { 'yes' } else { 'no' }) })
 #   Write-Host ("uninstall diagnosis: temporary uninstaller process: {0}" -f $(if ($un.Count) { 'RUNNING -> ' + ($desc -join ', ') } else { 'none' }))
+# }
+# # Second-account start (C): did the launched process exit, with which code, did Windows record a crash of
+# # BrainPharmX.exe (Application log, event 1000: exception code and faulting module only), and does the second
+# # account's own app log file exist (labelled paths, existence only). Diagnosis only: it changes no result.
+# function Write-BpxSecondStartDiagnosis($Proc, [datetime]$Since) {
+#   # get_HasExited()/get_ExitCode() as method calls: PowerShell turns an exception in a property getter into $null,
+#   # which would misreport a refused access as "still running" or exit code 0
+#   try {
+#     $exited = [bool]$Proc.get_HasExited()
+#     $code = if ($exited) { try { '0x{0:X8}' -f [int]$Proc.get_ExitCode() } catch { 'unavailable (' + $_.Exception.GetBaseException().GetType().Name + ')' } } else { 'n/a (still running)' }
+#     Write-Host "second-account start diagnosis: launched process exited: $exited; exit code: $code"
+#   } catch { Write-Host "second-account start diagnosis: process state unavailable ($($_.Exception.GetBaseException().GetType().Name))" }
+#   try {
+#     $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $Since } -ErrorAction Stop |
+#       Where-Object { $_.Properties.Count -gt 6 -and [string]$_.Properties[0].Value -eq 'BrainPharmX.exe' } | Select-Object -First 5)
+#     Write-Host "second-account start diagnosis: application crash events (1000) for BrainPharmX.exe: $($ev.Count)"
+#     foreach ($e in $ev) { Write-Host ("second-account start diagnosis:   exception code {0}, faulting module {1}" -f (ConvertTo-BpxSafeText ([string]$e.Properties[6].Value) 40), (ConvertTo-BpxSafeText ([string]$e.Properties[3].Value) 80)) }
+#   } catch { Write-Host "second-account start diagnosis: application crash events (1000) for BrainPharmX.exe: none or unreadable ($($_.Exception.GetType().Name))" }
+#   foreach ($f in @((Join-Path $BPX_USER2_LOCAL 'BrainTechPharmacyAI\logs\main.log'), (Join-Path $BPX_USER2_ROAMING 'BrainTech Pharmacy AI\BrainTechPharmacyAI\logs\main.log'))) {
+#     Write-Host ("second-account start diagnosis: app log {0}: {1}" -f (Get-BpxPathLabel $f ''), $(if (Test-Path -LiteralPath $f) { 'exists' } else { 'absent' }))
+#   }
 # }
 # function Invoke-BpxUninstall($Cmd, $Entry, [string]$Folder, $Shortcuts) {
 #   $a = @{ FilePath = $Cmd.Path; PassThru = $true }
