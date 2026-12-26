@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -279,7 +279,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -525,7 +525,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -773,7 +773,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -933,7 +933,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne '89b6aadb11649a074a21e593285e273e12a7836795492107b32b54a70c72f305') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne '616d1ca33eaf888f3e54e6f63b9d86e1ec2c770074d2c96c6dec87f487bfc871') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1719,12 +1719,16 @@ jobs:
 #     'backup-password.enc', 'certs\cert.pem', 'certs\key.enc', 'certs\key.pem', 'data\backups', 'data\backups\.work', 'data\backups\encrypted', 'logs') |
 #     ForEach-Object { Join-Path $Root $_ }
 # }
+# # Writes the differences to the job summary AND to the log (the job summary cannot be read through the API).
+# # Paths only relative to the data root ('<other>' outside it), plus the kind and the changed field names; never content.
 # function Write-BpxDiffSummary($Diffs, [string]$Title, [string]$Root) {
 #   $rootC = ConvertTo-BpxCanon $Root
 #   Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "`n**$Title**: $(@($Diffs).Count) difference(s)"
+#   Write-Host "diff summary: ${Title}: $(@($Diffs).Count) difference(s) (at most 40 listed)"
 #   foreach ($d in @($Diffs | Select-Object -First 40)) {
 #     $rel = if ($d.Path.StartsWith($rootC)) { '<root>' + $d.Path.Substring($rootC.Length) } else { '<other>' }
 #     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("- {0} {1} {2}" -f $d.Kind, $rel, $d.Fields)
+#     Write-Host ("diff summary:   {0} {1} {2}" -f (ConvertTo-BpxSafeText ([string]$d.Kind) 40), (ConvertTo-BpxSafeText $rel 160), (ConvertTo-BpxSafeText ([string]$d.Fields) 120))
 #   }
 # }
 #
@@ -1795,6 +1799,9 @@ jobs:
 #   try {
 #     & npx vitest run -c vitest.packaged.config.ts $File 2>&1 | ForEach-Object { Write-Host "$_" }
 #     Write-Host "vitest ($Label) exit code: $LASTEXITCODE (results are read from the JSON report)"
+#     # A failing test must not fail the step: the Actions pwsh wrapper ends each step with 'exit $LASTEXITCODE', and a
+#     # failed step skips the steps after it (Stage 2 run 4: S06 failed and S11-S15 never ran). Results come from the JSON.
+#     $global:LASTEXITCODE = 0
 #   } finally {
 #     $ErrorActionPreference = $eap
 #     Pop-Location
