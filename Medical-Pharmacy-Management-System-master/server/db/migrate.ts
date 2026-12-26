@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DbAdapter } from './adapter';
+import { testEnv } from '../buildFlags';
 
 export interface Migration {
   version: number;
@@ -146,7 +147,7 @@ export async function migrate(
         const problems = db.integrityCheck();
         if (problems.length) throw new MigrationError(`Migration ${m.version} (${m.name}) broke integrity; rolled back.`, { problems });
         // Crash-test hook (tests only): hard-kill the process inside this migration's transaction, before COMMIT.
-        if (process.env.PHARMACY_TEST_CRASH_MIGRATION === String(m.version)) process.kill(process.pid, 'SIGKILL');
+        if (testEnv('PHARMACY_TEST_CRASH_MIGRATION') === String(m.version)) process.kill(process.pid, 'SIGKILL');
       });
     } catch (e: any) {
       if (e instanceof MigrationError) throw Object.assign(e, { details: { ...e.details, migration: m.version, backupFile: report.backupFile } });
