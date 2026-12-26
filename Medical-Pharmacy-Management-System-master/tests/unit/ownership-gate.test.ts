@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { evaluateGate, parseOwnerRecord, parseJournal, resolveDataRoot, OWNER_FILE, JOURNAL_FILE, GateFs } from '../../electron/ownership';
-import { parseIdentityReport, currentIdentity, IdentityError, isOwnerIdentity, IDENTITY_SCRIPT } from '../../electron/identity';
+import { parseIdentityReport, currentIdentity, IdentityError, isOwnerIdentity, IDENTITY_SCRIPT, OWNER_SID } from '../../electron/identity';
 
 const SID_A = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
 const SID_B = 'S-1-5-21-1111111111-2222222222-3333333333-1002';
-const ME = `uid:${os.userInfo().uid}`;
+// the gate compares identity strings; a fixed POSIX-style identity keeps these cases the same on every platform
+// (on Windows os.userInfo().uid is -1, which is not a valid identity)
+const ME = 'uid:1000';
 const roots: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bpx-gate-'))); roots.push(d); return d; };
 afterEach(() => { for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true }); });
@@ -181,9 +183,16 @@ describe('identity report', () => {
     await expect(currentIdentity({ platform: 'win32', runner: async () => JSON.stringify(ok) })).resolves.toMatchObject({ user: SID_A });
     await expect(currentIdentity({ platform: 'win32', runner: async () => { throw new Error('blocked'); } })).rejects.toThrow(IdentityError);
   });
-  it('POSIX (tests): the numeric user id', async () => {
-    await expect(currentIdentity({ platform: 'linux' })).resolves.toMatchObject({ platform: 'posix', user: ME, elevated: false });
+  it.skipIf(process.platform === 'win32')('POSIX (tests): the numeric user id', async () => {
+    await expect(currentIdentity({ platform: 'linux' })).resolves.toMatchObject({ platform: 'posix', user: `uid:${os.userInfo().uid}`, elevated: false });
   });
+  it.runIf(process.platform === 'win32')('Windows: the real fixed script reports this account and the ProgramData known folder', async () => {
+    const id = await currentIdentity();
+    expect(id.platform).toBe('win32');
+    expect(id.user).toMatch(OWNER_SID);
+    expect(typeof id.elevated).toBe('boolean');
+    expect(path.win32.resolve(id.programData!).toLowerCase()).toBe(path.win32.resolve(process.env.PROGRAMDATA!).toLowerCase());
+  }, 30_000);
   it('the script uses no cmdlets and no parameters', () => {
     expect(IDENTITY_SCRIPT).not.toMatch(/\b(New-Object|ConvertTo-Json|Get-[A-Z]\w+|Invoke-\w+)\b/);
     expect(IDENTITY_SCRIPT).not.toMatch(/\$args|\$env:/);
