@@ -4,9 +4,9 @@
  * side by side on one machine. Requires `npm run build:desktop:test` first (the test build: BRAINTECH_DATA_ROOT and
  * the other test-only switches are inert in the production build).
  *
- * Phase 1 ownership: the app opens a data folder only for its registered owner (electron/ownership.ts). The real
- * owner record is written by the elevated administrator helper (Phase 2); here each test data folder gets one for the
- * account running the tests (seedOwner), the same record the helper writes.
+ * Ownership: the app opens a data folder only for its registered owner (electron/ownership.ts). V1: the app's first
+ * launch records the account that started it, so tests start from an empty data folder exactly like a fresh
+ * installation. seedOwner() writes the record in advance (for example another account's, to test WRONG_ACCOUNT).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,7 +43,7 @@ export async function seedOwner(dataRoot: string, owner?: string): Promise<strin
 
 export async function launch(base: string, extraEnv: Record<string, string> = {}, opts: { seedOwner?: boolean } = {}): Promise<Instance> {
   const dataRoot = path.join(base, 'data');
-  if (opts.seedOwner !== false) await seedOwner(dataRoot);
+  if (opts.seedOwner === true) await seedOwner(dataRoot); // V1: by default the app's own first launch records the owner
   const downloads = path.join(base, 'downloads');
   fs.mkdirSync(downloads, { recursive: true });
   const app = await _electron.launch({

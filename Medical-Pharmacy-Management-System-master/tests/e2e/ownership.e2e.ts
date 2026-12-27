@@ -1,12 +1,16 @@
 /**
- * Phase 1 ownership, through the real desktop app (test build): the data folder is opened only for its registered
- * owner, and nothing in it is created or changed otherwise. Also: the signing secret is kept encrypted (jwt.enc) and
+ * Ownership, through the real desktop app (test build): the data folder is opened only for its registered owner.
+ * V1: the first launch records the account that started the app as the owner when no owner is recorded yet; an
+ * existing owner record (another account's, or a damaged one) is never replaced. Also: the signing secret is kept encrypted (jwt.enc) and
  * an old plain jwt.secret is replaced.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, quit, tempRoot, seedOwner, Instance } from './helpers';
+import { currentIdentity } from '../../electron/identity';
+
+const currentUser = async () => (await currentIdentity()).user;
 
 const open: Instance[] = [];
 afterEach(async () => { for (const i of open.splice(0)) await quit(i); }, 60_000);
@@ -45,27 +49,45 @@ describe('ownership gate in the desktop app', () => {
     expect(tree(dataRoot)).toEqual(before);
   }, 120_000);
 
-  it('existing pharmacy data without an owner record: MIGRATION_REQUIRED, nothing created or changed', async () => {
+  it('V1 first launch, no data folder yet: this account is recorded as the owner and the setup wizard opens', async () => {
+    const base = tempRoot('own-new');
+    const dataRoot = path.join(base, 'data');
+    expect(fs.existsSync(dataRoot)).toBe(false);
+    const i = await launch(base, {}, { seedOwner: false });
+    open.push(i);
+    await i.win.waitForURL('app://braintech/__app/setup.html', { timeout: 60_000 });
+    const rec = JSON.parse(fs.readFileSync(path.join(dataRoot, 'owner.json'), 'utf8'));
+    expect(rec).toMatchObject({ v: 1, owner: await currentUser(), registeredBy: await currentUser(), operation: 'first-launch-v1' });
+    expect(fs.readdirSync(dataRoot).filter((n) => n.startsWith('owner.json.tmp-'))).toEqual([]);
+  }, 120_000);
+
+  it('V1: existing pharmacy data without an owner record (an earlier version): this account is recorded, nothing else changes', async () => {
     const base = tempRoot('own-migrate');
     const dataRoot = path.join(base, 'data');
-    fs.mkdirSync(path.join(dataRoot, 'certs'), { recursive: true });
-    fs.writeFileSync(path.join(dataRoot, 'config.json'), JSON.stringify({ version: 1, mode: 'standalone', hostPort: 3747, computerName: 'x' }));
-    fs.writeFileSync(path.join(dataRoot, 'certs', 'cert.pem'), 'old certificate');
-    fs.writeFileSync(path.join(dataRoot, 'certs', 'key.enc'), 'another account\'s key');
+    fs.mkdirSync(path.join(dataRoot, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(dataRoot, 'data', 'keep-me.txt'), 'existing pharmacy file');
+    fs.writeFileSync(path.join(dataRoot, 'config.json'), JSON.stringify({ version: 1, computerName: 'x' })); // set up later
     const before = tree(dataRoot);
     const i = await launch(base, {}, { seedOwner: false });
     open.push(i);
-    expect(await blockedState(i)).toBe('MIGRATION_REQUIRED');
-    await i.win.waitForTimeout(1500);
-    expect(tree(dataRoot)).toEqual(before);
+    await i.win.waitForURL('app://braintech/__app/setup.html', { timeout: 60_000 });
+    expect(JSON.parse(fs.readFileSync(path.join(dataRoot, 'owner.json'), 'utf8')).owner).toBe(await currentUser());
+    // everything that was there before is unchanged (only owner.json and the app's own logs were added)
+    const now = new Map(tree(dataRoot).map((l) => [l.split('|')[0], l]));
+    for (const l of before) expect(now.get(l.split('|')[0])).toBe(l);
+    expect(fs.readFileSync(path.join(dataRoot, 'data', 'keep-me.txt'), 'utf8')).toBe('existing pharmacy file');
   }, 120_000);
 
-  it('no owner and no data: NOT_REGISTERED, and no data folder is created', async () => {
-    const base = tempRoot('own-new');
+  it('V1: a damaged owner record is never replaced (RECORD_INVALID, nothing written)', async () => {
+    const base = tempRoot('own-bad');
+    const dataRoot = path.join(base, 'data');
+    fs.mkdirSync(dataRoot, { recursive: true });
+    fs.writeFileSync(path.join(dataRoot, 'owner.json'), '{ damaged');
+    const before = tree(dataRoot);
     const i = await launch(base, {}, { seedOwner: false });
     open.push(i);
-    expect(await blockedState(i)).toBe('NOT_REGISTERED');
-    expect(fs.existsSync(path.join(base, 'data'))).toBe(false);
+    expect(await blockedState(i)).toBe('RECORD_INVALID');
+    expect(tree(dataRoot)).toEqual(before);
   }, 120_000);
 
   it('the registered owner: the signing secret is stored encrypted, and an old plain jwt.secret is replaced', async () => {

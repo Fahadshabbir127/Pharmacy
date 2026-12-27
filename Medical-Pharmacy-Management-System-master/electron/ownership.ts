@@ -2,17 +2,23 @@
  * Phase 1 ownership gate: ONE designated Windows account owns the pharmacy data on this computer.
  *
  * The gate runs before the app reads or writes anything in the data folder (configuration, logs, certificate,
- * signing secret, database). It only READS: it never creates, changes, moves or deletes a file. The owner record
- * (owner.json) and the journal of administrator operations (owner.journal.json) are written ONLY by the elevated
- * administrator helper (Phase 2), never by the app.
+ * signing secret, database). evaluateGate only READS: it never creates, changes, moves or deletes a file.
+ *
+ * V1 (local pilot): registration happens at the first launch. When there is no owner record yet (NOT_REGISTERED, or
+ * MIGRATION_REQUIRED for an installation from before the owner record), claimFirstOwner() records the account that
+ * started the app as the owner. It only ever ADDS owner.json, atomically and without replacing an existing one, so
+ * a second account cannot take over a computer that already has an owner (it gets WRONG_ACCOUNT). It never changes,
+ * moves or deletes pharmacy data. The elevated administrator helper (registration by an administrator, recovery,
+ * owner.journal.json) is V2.
  *
  *   owner.json          { "v": 1, "owner": "<SID>", "registeredAt": "<ISO time>", "registeredBy": "<SID>", "operation": "<id>" }
  *   owner.journal.json  { "v": 1, "id": "<id>", "op": "register"|"migrate"|"recover"|"rollback", "state": "<STATE>", "updatedAt": "<ISO>" }
  *
  * Gate states (the app opens the data folder only for OK):
  *   OK                          the current account is the registered owner
- *   NOT_REGISTERED              no owner yet and no pharmacy data: registration by an administrator is needed
- *   MIGRATION_REQUIRED          pharmacy data exists but no owner is registered (an installation from before Phase 1)
+ *   NOT_REGISTERED              no owner yet and no pharmacy data (V1: claimFirstOwner registers this account)
+ *   MIGRATION_REQUIRED          pharmacy data exists but no owner is registered (an installation from before Phase 1;
+ *                               V1: claimFirstOwner registers this account, the data is kept as it is)
  *   WRONG_ACCOUNT               another Windows account is the registered owner
  *   RECORD_INVALID              the owner record or the journal cannot be read or is malformed
  *   ADMIN_OPERATION_INCOMPLETE  an administrator operation (registration, migration, recovery) did not finish
@@ -22,6 +28,7 @@
  *   ELEVATED_NOT_ALLOWED        the app was started "as administrator" (normal use must be unelevated)
  *   CERT_KEY_UNREADABLE         (after the gate) the certificate key cannot be decrypted by the owner: administrator recovery
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isOwnerIdentity } from './identity';
@@ -145,6 +152,44 @@ export function evaluateGate(input: GateInput): GateResult {
   if (!owner) return { state: 'RECORD_INVALID' };
   const same = platform === 'win32' ? owner.owner.toUpperCase() === input.user.toUpperCase() : owner.owner === input.user;
   return same ? { state: 'OK', owner } : { state: 'WRONG_ACCOUNT' };
+}
+
+/** States in which the V1 first launch records the current account as the owner. */
+export const CLAIMABLE_STATES: readonly GateState[] = ['NOT_REGISTERED', 'MIGRATION_REQUIRED'];
+
+export interface ClaimInput { root: string; user: string; now?: () => Date; platform?: NodeJS.Platform }
+export interface ClaimResult { state: GateState; claimed: boolean }
+
+/**
+ * V1 first-launch registration: if (and only if) the gate finds no owner record, write owner.json naming `user`.
+ * The record is written to a temporary file first and then hard-linked into place, which fails if owner.json
+ * already exists: an interrupted write never leaves a partial owner.json, and two accounts starting the app at the
+ * same moment cannot both become the owner. Every outcome is decided by evaluateGate afterwards (the caller opens
+ * the data folder only for OK).
+ */
+export function claimFirstOwner(input: ClaimInput): ClaimResult {
+  const platform = input.platform ?? process.platform;
+  const first = evaluateGate({ root: input.root, user: input.user, platform });
+  if (!CLAIMABLE_STATES.includes(first.state)) return { state: first.state, claimed: false };
+  fs.mkdirSync(input.root, { recursive: true });
+  // the folder just created (or found) must still be a real folder, not a link put there in the meantime
+  const again = evaluateGate({ root: input.root, user: input.user, platform });
+  if (!CLAIMABLE_STATES.includes(again.state)) return { state: again.state, claimed: false };
+  const now = (input.now ?? (() => new Date()))().toISOString();
+  const record: OwnerRecord = { v: 1, owner: input.user, registeredAt: now, registeredBy: input.user, operation: 'first-launch-v1' };
+  const target = path.join(input.root, OWNER_FILE);
+  // leftovers of an interrupted earlier attempt (never the owner record itself)
+  for (const n of fs.readdirSync(input.root)) if (/^owner\.json\.tmp-[0-9a-f]{16}$/.test(n)) fs.rmSync(path.join(input.root, n), { force: true });
+  const tmp = `${target}.tmp-${crypto.randomBytes(8).toString('hex')}`;
+  let claimed = false;
+  try {
+    const fd = fs.openSync(tmp, 'wx');
+    try { fs.writeSync(fd, JSON.stringify(record, null, 2) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.linkSync(tmp, target); claimed = true; } catch (e: any) { if (e?.code !== 'EEXIST') throw e; } // EEXIST: another start won
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return { state: evaluateGate({ root: input.root, user: input.user, platform }).state, claimed };
 }
 
 /** Where the data root is: production uses the fixed ProgramData folder; tests may set BRAINTECH_DATA_ROOT. */
