@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BrainPharmX - Cannot open the pharmacy data</title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand"><img class="logo" src="icon.png" alt="BrainPharmX logo" width="34" height="34" /><div><strong>BrainPharmX</strong></div></div>
+  </header>
+  <main>
+    <!-- Phase 1 ownership: shown when the ownership check did not pass. Nothing in the pharmacy data folder was read
+         or changed. The page uses no app functions; it only explains the state named in the address (#STATE). -->
+    <section class="step">
+      <h1 id="title">BrainPharmX cannot open the pharmacy data</h1>
+      <p class="lead" id="text"></p>
+      <div class="alert error" role="alert" id="action"></div>
+      <p class="lead"><small>Code: <span id="code"></span>. Nothing in the pharmacy data was changed.</small></p>
+      <button id="close" type="button">Close BrainPharmX</button>
+    </section>
+  </main>
+  <script src="blocked.js"></script>
+</body>
+</html>

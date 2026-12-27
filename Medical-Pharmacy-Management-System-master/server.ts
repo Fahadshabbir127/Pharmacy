@@ -44,6 +44,7 @@ import { BACKUP_NAME, resolveInside } from './server/backup/paths';
 import type { BackupProgress } from './server/backup/engine';
 import { RestoreOutcomeRegistry, RESTORE_REQUEST_ID, dataStateForFailure } from './server/backup/restoreOutcomes';
 import { lateSettlementAudit } from './server/backup/backupPasswordAudit';
+import { testEnv } from './server/buildFlags';
 
 const PORT = Number(process.env.PHARMACY_PORT) || 3000;
 // C8: per-installation secret (set in startServer). The original public fallback secret is gone.
@@ -62,11 +63,11 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 /** Wrap a synchronous route handler in one DB transaction (response sent only after COMMIT). */
 // Crash-test hook (tests only): PHARMACY_TEST_CRASH="<before-commit|after-commit>:<METHOD> <path>" hard-kills the
 // process at that point of the matching request. Unset in normal use, so it does nothing.
-const crashSpec = (process.env.PHARMACY_TEST_CRASH || '').match(/^(before-commit|after-commit):(\w+) (\S+)$/);
+const crashSpec = (testEnv('PHARMACY_TEST_CRASH') || '').match(/^(before-commit|after-commit):(\w+) (\S+)$/);
 const crashIf = (point: string) => (req: express.Request) => {
   if (crashSpec && crashSpec[1] === point && req.method === crashSpec[2] && req.path === crashSpec[3]) {
     // PHARMACY_TEST_CRASH_ONCE_FILE: crash only the first time (a marker file records that it happened)
-    const once = process.env.PHARMACY_TEST_CRASH_ONCE_FILE;
+    const once = testEnv('PHARMACY_TEST_CRASH_ONCE_FILE');
     if (once) {
       if (fs.existsSync(once)) return;
       fs.writeFileSync(once, new Date().toISOString());
@@ -75,8 +76,8 @@ const crashIf = (point: string) => (req: express.Request) => {
   }
 };
 // Phase 8a: live events. Intervals are 20 s / 60 s; the PHARMACY_TEST_SSE_* variables shorten them for tests only.
-const testKeepAliveMs = Number(process.env.PHARMACY_TEST_SSE_KEEPALIVE_MS) || 0;
-const testRevalidateMs = Number(process.env.PHARMACY_TEST_SSE_REVALIDATE_MS) || 0;
+const testKeepAliveMs = Number(testEnv('PHARMACY_TEST_SSE_KEEPALIVE_MS')) || 0;
+const testRevalidateMs = Number(testEnv('PHARMACY_TEST_SSE_REVALIDATE_MS')) || 0;
 if (testKeepAliveMs || testRevalidateMs) console.warn(`[EVENTS] WARNING: test intervals in use (keep-alive ${testKeepAliveMs || 20000} ms, re-check ${testRevalidateMs || 60000} ms). For automated tests only.`);
 const liveEvents = new LiveEventHub({ keepAliveMs: testKeepAliveMs || undefined, revalidateMs: testRevalidateMs || undefined });
 /** After a successful COMMIT: tell the store's live subscribers which kinds of data changed (never on rollback). */
@@ -117,7 +118,7 @@ async function initDatabase() {
   //  - optional seeding runs BEFORE the tenant backfill so seeded rows get tenant #1 (first-boot bug)
   db.transaction(() => {
     const userCount = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE is_placeholder = 0")!.n;
-    if (userCount === 0 && process.env.PHARMACY_TEST_LEGACY_SEED === '1') {
+    if (userCount === 0 && testEnv('PHARMACY_TEST_LEGACY_SEED') === '1') {
       console.log('[DB] PHARMACY_TEST_LEGACY_SEED=1: loading the original demo seed (tests only)');
       seedLegacyTestData(db);
     }
@@ -158,7 +159,7 @@ async function initDatabase() {
 /** Phase 6: report (never repair) inventory problems at startup; shown on the host status screen. */
 let inventoryStartupReport: { checkedAt: string; issues: any[]; migrationIssues: number; testDateOverride: string | null } | null = null;
 function checkInventoryAtStartup() {
-  const override = process.env.PHARMACY_TEST_TODAY || null;
+  const override = testEnv('PHARMACY_TEST_TODAY') || null;
   if (override) console.warn(`[INVENTORY] WARNING: PHARMACY_TEST_TODAY=${override} is set. Expiry checks use this date instead of the real date. This is for automated tests only.`);
   const issues = inventoryInvariantIssues(db);
   const migrationIssues = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM inventory_migration_issues")?.n ?? 0;
@@ -395,7 +396,8 @@ function requireRoles(roles: (string)[]) {
  * (TLS key never touches the environment or a plain file), or read from files for tests.
  */
 // backupPassword (Module 9 Group A): the backup password state from the main process (see server/backup/backupPassword.ts)
-let startupMessage: { tls?: { cert: string; key: string }; localToken?: string; backupPassword?: unknown } | null = null;
+// jwtSecret (Phase 1 ownership): the JWT signing secret from the main process (safeStorage / DPAPI); never in the environment
+let startupMessage: { tls?: { cert: string; key: string }; localToken?: string; backupPassword?: unknown; jwtSecret?: unknown; jwtRotation?: unknown } | null = null;
 async function receiveStartupMessage(): Promise<void> {
   const port = (process as any).parentPort;
   if (!port) return;
@@ -406,7 +408,7 @@ async function receiveStartupMessage(): Promise<void> {
 
 async function loadTlsMaterial(): Promise<{ cert: string; key: string } | null> {
   if (startupMessage?.tls) return startupMessage.tls;
-  const c = process.env.PHARMACY_TLS_CERT_FILE, k = process.env.PHARMACY_TLS_KEY_FILE;
+  const c = testEnv('PHARMACY_TLS_CERT_FILE'), k = testEnv('PHARMACY_TLS_KEY_FILE');
   if (c && k) return { cert: fs.readFileSync(c, 'utf8'), key: fs.readFileSync(k, 'utf8') };
   return null;
 }
@@ -443,10 +445,18 @@ async function startServer() {
   // audit rows of finished rollbacks (idempotent; failures keep the pending record and never stop startup)
   await processStartupPendingAudits(db, recoveryOptions);
 
-  JWT_SECRET = loadOrCreateJwtSecret(DATA_DIR);
+  JWT_SECRET = loadOrCreateJwtSecret(DATA_DIR, { provided: startupMessage?.jwtSecret, desktop: !!parentPort });
+  if (startupMessage) startupMessage.jwtSecret = undefined; // kept only in JWT_SECRET
+  // Phase 1 ownership: a replaced signing secret (old plain file, or one this account could not decrypt) is audited
+  const rotation = startupMessage?.jwtRotation;
+  if (rotation === 'LEGACY_PLAINTEXT' || rotation === 'UNREADABLE') {
+    logAudit(null, null, 'SIGNING_SECRET_ROTATED', rotation === 'LEGACY_PLAINTEXT'
+      ? 'The sign-in signing secret was moved from a plain file to encrypted storage and replaced; all users sign in again.'
+      : 'The sign-in signing secret could not be decrypted by this Windows account and was replaced; all users sign in again.', 'SECURITY');
+  }
   const MODE = serverMode();
   const tlsMaterial = await loadTlsMaterial();
-  const LOCAL_TOKEN = process.env.PHARMACY_LOCAL_TOKEN || startupMessage?.localToken || '';
+  const LOCAL_TOKEN = startupMessage?.localToken || testEnv('PHARMACY_LOCAL_TOKEN') || '';
   const BIND = process.env.PHARMACY_BIND || (MODE === 'host' ? '0.0.0.0' : '127.0.0.1');
   if (!isLoopback(BIND) && !tlsMaterial) {
     throw new Error(`Refusing to listen on ${BIND} without TLS: network access requires HTTPS (set up the certificate first).`);
@@ -2177,7 +2187,7 @@ async function startServer() {
 
       const pid = Pay.insertPayment(db, { tenantId, customerId: customer.id, kind: 'CUSTOMER_PAYMENT', method: m.method, detail: m.detail, amount, reference, notes, clientTxnId: txn, actor, source: 'CUSTOMER_SCREEN' });
       const { allocations, advance } = Pay.allocateFifo(db, pid, customer.id, 'CUSTOMER_SCREEN', actor);
-      if (process.env.PHARMACY_TEST_THROW === 'payment-after-allocation') throw new Error('test: injected failure after allocating a payment');
+      if (testEnv('PHARMACY_TEST_THROW') === 'payment-after-allocation') throw new Error('test: injected failure after allocating a payment');
       db.run("UPDATE customers SET current_balance = current_balance - ? WHERE id = ?", [amount, customer.id]);
       const newBal = queryOne<any>("SELECT current_balance b FROM customers WHERE id = ?", [customer.id]).b;
       const label = Pay.methodLabel(m.method, m.detail);
@@ -2214,7 +2224,7 @@ async function startServer() {
       const pid = Pay.insertPayment(db, { tenantId: sale.tenant_id, customerId: sale.customer_id ?? null, saleId: sale.id, invoiceNumber: sale.invoice_number, kind: 'INVOICE_PAYMENT',
         method: m.method, detail: m.detail, amount, reference, notes, clientTxnId: txn, actor, source: 'SALES_REGISTER' });
       const alloc = Pay.applyAllocation(db, { paymentId: pid, customerId: sale.customer_id ?? null, item: { target: 'SALE', saleId: sale.id, invoiceNumber: sale.invoice_number, carriedOverId: null }, amount, source: 'SALES_REGISTER', actor });
-      if (process.env.PHARMACY_TEST_THROW === 'payment-after-allocation') throw new Error('test: injected failure after allocating a payment');
+      if (testEnv('PHARMACY_TEST_THROW') === 'payment-after-allocation') throw new Error('test: injected failure after allocating a payment');
       let newBal: number | null = null;
       const label = Pay.methodLabel(m.method, m.detail);
       if (customer) {
@@ -2700,7 +2710,7 @@ async function startServer() {
           db.run("INSERT INTO sale_item_batches (sale_item_id, batch_id, quantity, unit_cost) VALUES (?, ?, ?, ?)", [saleItemId, a.batchId, a.quantity, a.unitCost]);
         }
         // Test hook (tests only; unset in normal use): fail after the first line was fully written, to prove the rollback
-        if (process.env.PHARMACY_TEST_THROW === 'sale-after-line-1' && i === 0) throw new Error('test: injected failure after line 1');
+        if (testEnv('PHARMACY_TEST_THROW') === 'sale-after-line-1' && i === 0) throw new Error('test: injected failure after line 1');
         allocationSummary.push({ line: i, product_id: product.id, batches: allocs.map((a) => ({ batch_id: a.batchId, batch_number: a.batchNumber, expiry_date: a.expiryDate, quantity: a.quantity })) });
       }
 
@@ -2722,7 +2732,7 @@ async function startServer() {
           logAudit(req.user?.id, req.user?.fullName, 'ADVANCE_APPLIED', `Customer #${customer_id} advance applied to invoice #${nextInvNum}: ${Pay.describeAllocations(advanceApplied)}`, 'SALE', Number(saleId), req);
         }
       }
-      if (process.env.PHARMACY_TEST_THROW === 'sale-after-payments') throw new Error('test: injected failure after recording payments');
+      if (testEnv('PHARMACY_TEST_THROW') === 'sale-after-payments') throw new Error('test: injected failure after recording payments');
 
       // Update Customer Ledger if customer is selected
       if (customer_id && customerObj) {

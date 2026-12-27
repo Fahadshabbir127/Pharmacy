@@ -1,12 +1,18 @@
 /**
  * Launch the real desktop app (Electron + bundled UI + utilityProcess backend) with Playwright.
  * Each instance gets its own data folder and Electron profile, so a host and a client can run
- * side by side on one machine. Requires `npm run build:desktop` first.
+ * side by side on one machine. Requires `npm run build:desktop:test` first (the test build: BRAINTECH_DATA_ROOT and
+ * the other test-only switches are inert in the production build).
+ *
+ * Phase 1 ownership: the app opens a data folder only for its registered owner (electron/ownership.ts). The real
+ * owner record is written by the elevated administrator helper (Phase 2); here each test data folder gets one for the
+ * account running the tests (seedOwner), the same record the helper writes.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { currentIdentity } from '../../electron/identity';
 
 const require_ = createRequire(__filename);
 // Playwright is provided by the environment (global install), not a project dependency; only its Electron
@@ -24,8 +30,20 @@ export function tempRoot(name: string): string {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `bt-e2e-${name}-`)));
 }
 
-export async function launch(base: string, extraEnv: Record<string, string> = {}): Promise<Instance> {
+/** Register the account running the tests as the owner of `dataRoot` (idempotent; a test may replace it). */
+export async function seedOwner(dataRoot: string, owner?: string): Promise<string> {
+  const id = owner ?? (await currentIdentity()).user;
+  fs.mkdirSync(dataRoot, { recursive: true });
+  const file = path.join(dataRoot, 'owner.json');
+  if (owner !== undefined || !fs.existsSync(file)) {
+    fs.writeFileSync(file, JSON.stringify({ v: 1, owner: id, registeredAt: new Date().toISOString(), registeredBy: id, operation: 'e2e-test-seed' }));
+  }
+  return id;
+}
+
+export async function launch(base: string, extraEnv: Record<string, string> = {}, opts: { seedOwner?: boolean } = {}): Promise<Instance> {
   const dataRoot = path.join(base, 'data');
+  if (opts.seedOwner !== false) await seedOwner(dataRoot);
   const downloads = path.join(base, 'downloads');
   fs.mkdirSync(downloads, { recursive: true });
   const app = await _electron.launch({

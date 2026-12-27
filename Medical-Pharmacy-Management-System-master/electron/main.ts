@@ -9,23 +9,46 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { app, BrowserWindow, dialog, Menu, protocol, session, shell, WebContents } from 'electron';
 import { z } from 'zod';
 import { BackendSupervisor } from './backend';
-import { ensureLocalCertificate, renewLocalCertificate } from './certs';
+import { ensureLocalCertificate, renewLocalCertificate, CertKeyUnreadableError } from './certs';
 import { Connection, ORIGIN, registerAppScheme } from './connection';
 import { handle, S, appInfo, confirm } from './ipc';
-import { dataRoot, loadConfig, saveConfig, paths, protect, unprotect, log, DesktopConfig, canEncrypt } from './store';
+import { dataRoot, dataRootOpen, openDataRoot, loadConfig, saveConfig, paths, protect, unprotect, log, logWriteFailures, DesktopConfig, canEncrypt } from './store';
+import { currentIdentity } from './identity';
+import { evaluateGate, resolveDataRoot, GateState } from './ownership';
+import { loadOrCreateDesktopJwtSecret, DesktopJwtSecret } from './jwtKey';
+import { TEST_HOOKS, testEnv } from '../server/buildFlags';
 import { pinnedJson, pairWithHost } from '../server/lan/pinnedClient';
 import { shortFingerprint } from '../server/lan/tls';
 import { startDiscoveryResponder, discoverHosts } from '../server/lan/discovery';
 import { importLegacyDatabase } from '../server/db/legacyImport';
 
-if (process.env.BRAINTECH_USER_DATA) app.setPath('userData', path.resolve(process.env.BRAINTECH_USER_DATA));
+const testUserData = testEnv('BRAINTECH_USER_DATA'); // test builds only (server/buildFlags.ts)
+if (testUserData) app.setPath('userData', path.resolve(testUserData));
 // The internal app name stays 'BrainTech Pharmacy AI' after the rename to BrainPharmX: Electron derives the
 // userData folder from it (window storage: sign-in, older unsynced offline sales). Visible titles are set below.
 app.setName('BrainTech Pharmacy AI');
 registerAppScheme();
+
+// ---------------------------------------------------------------------------------------------
+// Phase 1: no remote debugging or Node inspector in the production app, unless an administrator enabled diagnostics
+// for this computer (HKLM\SOFTWARE\BrainPharmX, DWORD Diagnostics = 1; only an administrator can set it).
+// ---------------------------------------------------------------------------------------------
+function diagnosticsEnabled(): boolean {
+  if (process.platform !== 'win32') return false;
+  try {
+    const reg = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+    const out = execFileSync(reg, ['query', 'HKLM\\SOFTWARE\\BrainPharmX', '/v', 'Diagnostics'], { windowsHide: true, timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return /\bDiagnostics\s+REG_DWORD\s+0x1\b/i.test(out);
+  } catch { return false; }
+}
+const debugRequested = ['remote-debugging-port', 'remote-debugging-pipe', 'inspect', 'inspect-brk', 'inspect-port'].some((sw) => app.commandLine.hasSwitch(sw))
+  || [...process.argv, ...process.execArgv].some((a) => /^--(remote-debugging-(port|pipe)|inspect(-brk|-port)?)(=|$)/.test(a));
+const debugRefused = !TEST_HOOKS && debugRequested && !diagnosticsEnabled();
+if (debugRefused) app.exit(0);
 
 const EXTERNAL_ALLOWED = [/^https:\/\/wa\.me\//i, /^https:\/\/api\.whatsapp\.com\//i, /^sms:/i, /^tel:/i, /^mailto:/i];
 const isAppUrl = (u: string) => u === ORIGIN || u.startsWith(`${ORIGIN}/`);
@@ -43,7 +66,9 @@ const conn = new Connection({ renderer: path.join(__dirname, '..', 'dist'), ui: 
 // ---------------------------------------------------------------------------------------------
 // single instance
 // ---------------------------------------------------------------------------------------------
-if (!app.requestSingleInstanceLock()) {
+if (debugRefused) {
+  // already exiting (see above)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -57,7 +82,8 @@ function fatal(title: string, e: unknown) {
   log('fatal', `${title}: ${msg}`);
   dialog.showErrorBox(title, `${msg}\n\nLogs: ${safeLogDir()}`);
 }
-const safeLogDir = () => { try { return paths.logs(); } catch { return '(unavailable)'; } };
+// before the ownership check passed, only this account's own log folder is used (never the pharmacy data folder)
+const safeLogDir = () => { try { return dataRootOpen() ? paths.logs() : app.getPath('logs'); } catch { return '(unavailable)'; } };
 
 // ---------------------------------------------------------------------------------------------
 // security for every web contents
@@ -104,8 +130,9 @@ function hardenSession() {
   ses.setPermissionCheckHandler((_wc, permission, origin) => permission === 'media' && isAppUrl(origin));
   ses.on('will-download', (_e, item) => {
     // automated tests only: save without a dialog so the test can check the file
-    if (process.env.BRAINTECH_E2E === '1' && process.env.BRAINTECH_E2E_DOWNLOADS) {
-      item.setSavePath(path.join(process.env.BRAINTECH_E2E_DOWNLOADS, item.getFilename()));
+    const e2eDownloads = testEnv('BRAINTECH_E2E') === '1' ? testEnv('BRAINTECH_E2E_DOWNLOADS') : undefined;
+    if (e2eDownloads) {
+      item.setSavePath(path.join(e2eDownloads, item.getFilename()));
       return;
     }
     item.setSaveDialogOptions({ title: 'Save file', defaultPath: path.join(app.getPath('documents'), item.getFilename()) });
@@ -133,7 +160,7 @@ function createMainWindow(): BrowserWindow {
       nodeIntegrationInWorker: false,
       webSecurity: true,
       spellcheck: false,
-      devTools: !app.isPackaged || process.env.BRAINTECH_DEVTOOLS === '1',
+      devTools: !app.isPackaged || testEnv('BRAINTECH_DEVTOOLS') === '1',
     },
   });
   win.once('ready-to-show', () => win.show());
@@ -151,6 +178,35 @@ function show(page: 'app' | 'setup' | 'manage') {
   if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
   const url = page === 'app' ? `${ORIGIN}/index.html` : `${ORIGIN}/__app/setup.html${page === 'manage' ? '#manage' : ''}`;
   void mainWindow.loadURL(url);
+}
+
+/** Phase 1 ownership: the pharmacy data stays closed; the page only explains the state (no app functions). */
+function showBlocked(state: GateState) {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'File', submenu: [{ label: 'Open My Log Folder', click: () => void shell.openPath(app.getPath('logs')) }, { type: 'separator' }, { role: 'quit', label: 'Exit' }] },
+  ]));
+  if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
+  void mainWindow.loadURL(`${ORIGIN}/__app/blocked.html#${state}`);
+}
+
+/**
+ * Phase 1 ownership gate. Runs BEFORE anything in the data folder is read or written (configuration, logs,
+ * certificate, signing secret, database, migrations). Reads only. See electron/ownership.ts.
+ */
+async function runOwnershipGate(): Promise<{ state: GateState; root?: string }> {
+  let id;
+  try { id = await currentIdentity(); } catch { return { state: 'IDENTITY_UNVERIFIED' }; }
+  // normal use must be unelevated (test builds run on CI machines whose accounts are always elevated)
+  if (process.platform === 'win32' && id.elevated && !TEST_HOOKS) return { state: 'ELEVATED_NOT_ALLOWED' };
+  const r = resolveDataRoot({
+    platform: process.platform,
+    programData: id.programData,
+    envProgramData: process.env.PROGRAMDATA,
+    testRoot: testEnv('BRAINTECH_DATA_ROOT'),
+    userData: app.getPath('userData'),
+  });
+  if ('state' in r) return { state: r.state };
+  return { state: evaluateGate({ root: r.root, user: id.user }).state, root: r.root };
 }
 
 function buildMenu() {
@@ -175,10 +231,15 @@ function buildMenu() {
 // ---------------------------------------------------------------------------------------------
 // local backend (standalone / host)
 // ---------------------------------------------------------------------------------------------
+let jwt: DesktopJwtSecret | null = null;
+
 async function startLocal(mode: 'standalone' | 'host') {
   await stopLocal();
   const cert = await ensureLocalCertificate();
-  backend = new BackendSupervisor({ mode, hostPort: cfg.hostPort, cert });
+  // Phase 1: the signing secret (data/jwt.enc, safeStorage) is loaded once per run, after the ownership check
+  const firstLoad = !jwt;
+  if (!jwt) jwt = await loadOrCreateDesktopJwtSecret();
+  backend = new BackendSupervisor({ mode, hostPort: cfg.hostPort, cert, jwtSecret: jwt.secret, jwtRotation: firstLoad ? jwt.rotation : null });
   backend.onEvent((ev) => {
     if (ev.type === 'restarting') conn.setState({ status: 'BACKEND_RESTARTING', detail: 'The pharmacy backend stopped unexpectedly and is restarting...', isLocal: true });
     if (ev.type === 'failed') { conn.setState({ status: 'BACKEND_FAILED', detail: ev.detail, isLocal: true }); log('backend', ev.detail || 'failed'); }
@@ -224,7 +285,7 @@ async function connectClient(): Promise<boolean> {
 // IPC
 // ---------------------------------------------------------------------------------------------
 function registerIpc() {
-  handle('app:info', S.none, () => ({ ...appInfo(), mode: cfg.mode }));
+  handle('app:info', S.none, () => ({ ...appInfo(), mode: cfg.mode, logWriteFailures: logWriteFailures() }));
   handle('conn:state', S.none, () => conn.state);
 
   handle('setup:state', S.none, async () => {
@@ -358,6 +419,13 @@ async function boot() {
   hardenSession();
   app.on('web-contents-created', (_e, contents) => hardenContents(contents));
   protocol.handle('app', (req) => conn.handle(req));
+  // Phase 1 ownership: nothing in the data folder is touched before this check passed
+  const gate = await runOwnershipGate();
+  if (gate.state !== 'OK' || !gate.root) {
+    log('gate', `pharmacy data not opened: ${gate.state}`); // this account's own log folder only
+    return showBlocked(gate.state);
+  }
+  openDataRoot(gate.root);
   cfg = loadConfig();
   log('app', `starting ${app.getVersion()} in ${cfg.mode ?? 'setup'} mode, data folder ${dataRoot()}`);
   registerIpc();
@@ -372,6 +440,7 @@ async function boot() {
   try {
     await startLocal(cfg.mode);
   } catch (e: any) {
+    if (e instanceof CertKeyUnreadableError) { log('fatal', e.message); return showBlocked('CERT_KEY_UNREADABLE'); }
     // Show the settings page with the reason (never a blocking box before any window exists)
     log('fatal', `backend could not start: ${e.message}`);
     conn.setState({ status: 'BACKEND_FAILED', detail: `${e.message} Logs: ${safeLogDir()}`, isLocal: true });
@@ -395,4 +464,4 @@ app.on('before-quit', (e) => {
 });
 
 // expose for diagnostics in tests only
-if (process.env.BRAINTECH_E2E === '1') (globalThis as any).__braintech = { conn, get cfg() { return cfg; }, renewLocalCertificate, z };
+if (testEnv('BRAINTECH_E2E') === '1') (globalThis as any).__braintech = { conn, get cfg() { return cfg; }, renewLocalCertificate, z };

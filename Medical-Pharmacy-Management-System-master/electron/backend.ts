@@ -11,10 +11,30 @@ import { paths, log } from './store';
 import { loadBackupPassword, storeBackupPassword } from './backupPassword';
 import { createPasswordWriteHandler, newWriteChain, PENDING_WRITES_WAIT_MS, writesSettledWithin } from './passwordWriteQueue';
 import type { LocalCert } from './certs';
+import type { JwtRotation } from './jwtKey';
+import { TEST_HOOKS } from '../server/buildFlags';
 
 export interface BackendInfo { port: number; fingerprint: string; localToken: string }
 
 type Listener = (event: { type: 'started' | 'exited' | 'restarting' | 'failed'; detail?: string }) => void;
+
+/**
+ * Phase 1 ownership: the backend gets only these variables from this process's environment (the names are compared
+ * case-insensitively, as Windows does), plus its own fixed PHARMACY_* settings below. Secrets never travel in the
+ * environment. Test builds also pass the PHARMACY_TEST_* switches the end-to-end tests use.
+ */
+export const BACKEND_ENV_ALLOW = ['systemroot', 'windir', 'systemdrive', 'path', 'pathext', 'comspec', 'temp', 'tmp', 'tz', 'lang',
+  'number_of_processors', 'processor_architecture', 'programdata', 'home', 'userprofile', 'localappdata', 'appdata'];
+
+export function backendEnv(base: NodeJS.ProcessEnv, fixed: Record<string, string>, testHooks: boolean = TEST_HOOKS): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (typeof v !== 'string') continue;
+    const lk = k.toLowerCase();
+    if (BACKEND_ENV_ALLOW.includes(lk) || (testHooks && /^pharmacy_test_/i.test(k))) env[k] = v;
+  }
+  return { ...env, ...fixed };
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -36,7 +56,12 @@ export class BackendSupervisor {
   /** M-1: backup-password writes run one at a time, in order, for the whole app (also across backend restarts) */
   private readonly passwordWrites = newWriteChain();
 
-  constructor(private readonly opts: { mode: 'standalone' | 'host'; hostPort: number; cert: LocalCert }) {}
+  /** reported to the backend (audit) only once, on the first start */
+  private jwtRotation: JwtRotation | null;
+
+  constructor(private readonly opts: { mode: 'standalone' | 'host'; hostPort: number; cert: LocalCert; jwtSecret: string; jwtRotation: JwtRotation | null }) {
+    this.jwtRotation = opts.jwtRotation;
+  }
 
   onEvent(l: Listener) { this.listeners.push(l); }
   private emit(e: Parameters<Listener>[0]) { for (const l of this.listeners) l(e); }
@@ -55,12 +80,15 @@ export class BackendSupervisor {
     const backupPassword = writesSettled ? loadedPassword : { state: 'UNREADABLE' as const, storageAvailable: loadedPassword.storageAvailable, changedAt: null };
     fs.mkdirSync(paths.logs(), { recursive: true });
     const out = fs.createWriteStream(path.join(paths.logs(), 'backend.log'), { flags: 'a' });
+    // a log file that cannot be opened or written must never stop the app (an unhandled stream error would)
+    let outBroken = false;
+    out.on('error', (e: any) => { if (!outBroken) { outBroken = true; log('backend', `backend.log cannot be written (${String(e?.code ?? 'error')}); backend output is not kept`); } });
+    const write = (d: unknown) => { if (!outBroken) { try { out.write(d as any); } catch { outBroken = true; } } };
 
     const child = utilityProcess.fork(path.join(__dirname, 'server.cjs'), [], {
       serviceName: 'BrainPharmX backend',
       stdio: 'pipe',
-      env: {
-        ...process.env,
+      env: backendEnv(process.env, {
         NODE_ENV: 'production',
         PHARMACY_MODE: this.opts.mode,
         PHARMACY_PORT: String(port),
@@ -69,11 +97,11 @@ export class BackendSupervisor {
         PHARMACY_DB_FILENAME: 'pharmacy.sqlite',
         PHARMACY_APP_VERSION: app.getVersion(),
         PHARMACY_TEST_LEGACY_SEED: '', // never in the desktop app
-      },
+      }),
     });
     this.child = child;
-    child.stdout?.on('data', (d) => out.write(d));
-    child.stderr?.on('data', (d) => out.write(d));
+    child.stdout?.on('data', write);
+    child.stderr?.on('data', write);
 
     const listening = new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('The pharmacy backend did not start within 60 seconds. See logs/backend.log.')), 60_000);
@@ -93,7 +121,9 @@ export class BackendSupervisor {
         try { child.postMessage(r); } catch { /* backend gone */ }
       });
     });
-    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken, backupPassword });
+    // Phase 1 ownership: the JWT signing secret travels only in this in-memory message (like the TLS key)
+    child.postMessage({ tls: { cert: this.opts.cert.cert, key: this.opts.cert.key }, localToken, backupPassword, jwtSecret: this.opts.jwtSecret, jwtRotation: this.jwtRotation });
+    this.jwtRotation = null;
 
     const actualPort = await listening;
     this.info = { port: actualPort, fingerprint: this.opts.cert.fingerprint, localToken };

@@ -1,10 +1,13 @@
 /**
  * Where data lives and how the desktop configuration is stored.
  *
- * Windows: %PROGRAMDATA%\BrainTechPharmacyAI  (machine-wide: data belongs to the pharmacy computer,
- *          not to one Windows user; the installer grants the Users group Modify rights).
- *          Falls back to %LOCALAPPDATA%\BrainTechPharmacyAI when ProgramData is not writable.
- * Others / tests: BRAINTECH_DATA_ROOT, or <userData>/BrainTechPharmacyAI.
+ * Windows: %ProgramData%\BrainTechPharmacyAI (the CommonApplicationData known folder), owned by ONE designated
+ *          Windows account (Phase 1 ownership, electron/ownership.ts). There is no fallback to a per-user folder: a
+ *          second, silent database per account is never created. The folder's access rules are set by the elevated
+ *          administrator helper (Phase 2); the app never changes them.
+ * Others: <userData>/BrainTechPharmacyAI. Test builds only: BRAINTECH_DATA_ROOT (server/buildFlags.ts).
+ * The data root is fixed by the ownership gate BEFORE anything is read or written in it (openDataRoot); until then
+ * paths.*() throw and log() writes only to this account's own log folder.
  * The installation directory is never used for data.
  *
  * Secrets in config.json (the LAN client token) and the TLS private key are encrypted with
@@ -36,34 +39,21 @@ export interface DesktopConfig {
 
 const DEFAULT_CONFIG: DesktopConfig = { version: 1, mode: null, hostPort: 3747, computerName: '' };
 
-function writable(dir: string): boolean {
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const probe = path.join(dir, `.write-test-${process.pid}`);
-    fs.writeFileSync(probe, 'x');
-    fs.rmSync(probe);
-    return true;
-  } catch {
-    return false;
-  }
+let openedRoot: string | null = null;
+
+/** Called once, by the ownership gate, after it decided OK for this account. */
+export function openDataRoot(root: string): void {
+  if (openedRoot && openedRoot !== root) throw new Error('The data folder is already open.');
+  const exe = path.dirname(app.getPath('exe'));
+  if (root === exe || root.startsWith(exe + path.sep)) throw new Error('The data folder must not be inside the installation folder.');
+  openedRoot = root;
 }
 
-let cachedRoot: string | null = null;
+export function dataRootOpen(): boolean { return openedRoot !== null; }
+
 export function dataRoot(): string {
-  if (cachedRoot) return cachedRoot;
-  const candidates: string[] = [];
-  if (process.env.BRAINTECH_DATA_ROOT) candidates.push(path.resolve(process.env.BRAINTECH_DATA_ROOT));
-  if (process.platform === 'win32') {
-    if (process.env.PROGRAMDATA) candidates.push(path.join(process.env.PROGRAMDATA, 'BrainTechPharmacyAI'));
-    if (process.env.LOCALAPPDATA) candidates.push(path.join(process.env.LOCALAPPDATA, 'BrainTechPharmacyAI'));
-  }
-  candidates.push(path.join(app.getPath('userData'), 'BrainTechPharmacyAI'));
-  const exe = path.dirname(app.getPath('exe'));
-  for (const c of candidates) {
-    if (c.startsWith(exe + path.sep)) continue; // never inside the installation directory
-    if (writable(c)) return (cachedRoot = c);
-  }
-  throw new Error(`No writable data folder found (tried: ${candidates.join(', ')})`);
+  if (!openedRoot) throw new Error('DATA_ROOT_NOT_OPEN: the ownership check has not passed.');
+  return openedRoot;
 }
 
 export const paths = {
@@ -108,14 +98,27 @@ export async function unprotect(p: { enc?: string; plain?: string }): Promise<st
   return p.plain ?? null;
 }
 
-/** Append-only log with simple size rotation (never logs secrets: callers pass safe messages). */
+let logFailures = 0;
+/** How many log lines could not be written since the app started (shown in the app's information). */
+export function logWriteFailures(): number { return logFailures; }
+
+/**
+ * Append-only log with simple size rotation (never logs secrets: callers pass safe messages).
+ * Before the ownership gate opened the data folder, lines go to this Windows account's own log folder (gate.log),
+ * never into the pharmacy data folder. A failed write never crashes the app, but it is counted and reported once on
+ * the standard error stream instead of being silently dropped.
+ */
 export function log(category: string, message: string): void {
   try {
-    fs.mkdirSync(paths.logs(), { recursive: true });
-    const file = path.join(paths.logs(), 'main.log');
+    const dir = openedRoot ? paths.logs() : app.getPath('logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, openedRoot ? 'main.log' : 'gate.log');
     if (fs.existsSync(file) && fs.statSync(file).size > 5 * 1024 * 1024) fs.renameSync(file, `${file}.1`);
     fs.appendFileSync(file, `${new Date().toISOString()} [${app.getVersion()}] [${category}] ${message}\n`);
-  } catch {
-    /* logging must never crash the app */
+  } catch (e: any) {
+    logFailures++;
+    if (logFailures === 1) {
+      try { process.stderr.write(`[log] a log line could not be written (${String(e?.code ?? 'error')}); further failures are only counted\n`); } catch { /* nothing else to do */ }
+    }
   }
 }

@@ -9,6 +9,7 @@
  * Dates are stored as 'YYYY-MM-DD' text so they compare correctly as strings.
  * "Today" is the host computer's local calendar date (the pharmacy's day).
  */
+import { testEnv } from '../buildFlags';
 
 const DAY_MS = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -78,9 +79,10 @@ export function parseMfgInput(raw: unknown): ParsedDate {
 /**
  * The pharmacy's current date. PHARMACY_TEST_TODAY (YYYY-MM-DD) exists ONLY for automated tests
  * (time travel to check expiry rules); the backend logs a warning at startup whenever it is set.
+ * It is never read by the desktop production build (server/buildFlags.ts).
  */
 export function today(now: Date = new Date()): string {
-  const override = process.env.PHARMACY_TEST_TODAY;
+  const override = testEnv('PHARMACY_TEST_TODAY');
   if (override && /^\d{4}-\d{2}-\d{2}$/.test(override)) return override;
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
