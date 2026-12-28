@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { evaluateGate, parseOwnerRecord, parseJournal, resolveDataRoot, OWNER_FILE, JOURNAL_FILE, GateFs } from '../../electron/ownership';
+import { evaluateGate, parseOwnerRecord, parseJournal, resolveDataRoot, claimFirstOwner, OWNER_FILE, JOURNAL_FILE, GateFs } from '../../electron/ownership';
 import { parseIdentityReport, currentIdentity, IdentityError, isOwnerIdentity, IDENTITY_SCRIPT, OWNER_SID } from '../../electron/identity';
 
 const SID_A = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
@@ -196,5 +196,66 @@ describe('identity report', () => {
   it('the script uses no cmdlets and no parameters', () => {
     expect(IDENTITY_SCRIPT).not.toMatch(/\b(New-Object|ConvertTo-Json|Get-[A-Z]\w+|Invoke-\w+)\b/);
     expect(IDENTITY_SCRIPT).not.toMatch(/\$args|\$env:/);
+  });
+});
+
+describe('V1 first-launch owner registration (claimFirstOwner)', () => {
+  const now = () => new Date('2026-12-27T08:00:00.000Z');
+  it('fresh install (no data folder): creates it and records this account; the gate is then OK', () => {
+    const root = path.join(tmp(), 'BrainTechPharmacyAI');
+    expect(claimFirstOwner({ root, user: ME, now })).toEqual({ state: 'OK', claimed: true });
+    expect(parseOwnerRecord(fs.readFileSync(path.join(root, OWNER_FILE), 'utf8'))).toEqual({ v: 1, owner: ME, registeredAt: '2026-12-27T08:00:00.000Z', registeredBy: ME, operation: 'first-launch-v1' });
+    expect(fs.readdirSync(root)).toEqual([OWNER_FILE]); // no temporary file left
+    expect(evaluateGate({ root, user: ME }).state).toBe('OK');
+  });
+  it('existing data without an owner record: records this account and changes nothing else', () => {
+    const root = tmp();
+    fs.mkdirSync(path.join(root, 'data'));
+    fs.writeFileSync(path.join(root, 'data', 'pharmacy.sqlite'), 'db');
+    fs.writeFileSync(path.join(root, 'config.json'), '{}');
+    const before = tree(root);
+    expect(claimFirstOwner({ root, user: ME, now })).toEqual({ state: 'OK', claimed: true });
+    expect(tree(root).filter((l) => !l.startsWith(OWNER_FILE + '|'))).toEqual(before);
+  });
+  it('an existing owner is never replaced: another account gets WRONG_ACCOUNT and the record is unchanged', () => {
+    const root = tmp();
+    expect(claimFirstOwner({ root, user: ME, now }).claimed).toBe(true);
+    const rec = fs.readFileSync(path.join(root, OWNER_FILE), 'utf8');
+    expect(claimFirstOwner({ root, user: 'uid:4242', now })).toEqual({ state: 'WRONG_ACCOUNT', claimed: false });
+    expect(claimFirstOwner({ root, user: ME, now })).toEqual({ state: 'OK', claimed: false });
+    expect(fs.readFileSync(path.join(root, OWNER_FILE), 'utf8')).toBe(rec);
+  });
+  it('blocked states are never "fixed" by a claim (damaged record, unfinished admin operation, links, bad identity)', () => {
+    const bad = tmp();
+    fs.writeFileSync(path.join(bad, OWNER_FILE), '{ damaged');
+    expect(claimFirstOwner({ root: bad, user: ME })).toEqual({ state: 'RECORD_INVALID', claimed: false });
+    expect(fs.readFileSync(path.join(bad, OWNER_FILE), 'utf8')).toBe('{ damaged');
+    const busy = tmp();
+    fs.writeFileSync(path.join(busy, JOURNAL_FILE), journal('ACL_APPLIED'));
+    expect(claimFirstOwner({ root: busy, user: ME })).toEqual({ state: 'ADMIN_OPERATION_INCOMPLETE', claimed: false });
+    expect(fs.existsSync(path.join(busy, OWNER_FILE))).toBe(false);
+    const base = tmp();
+    fs.symlinkSync(tmp(), path.join(base, 'root'), 'dir');
+    expect(claimFirstOwner({ root: path.join(base, 'root'), user: ME })).toEqual({ state: 'PATH_UNSAFE', claimed: false });
+    expect(claimFirstOwner({ root: path.join(tmp(), 'x'), user: 'Administrator' })).toEqual({ state: 'IDENTITY_UNVERIFIED', claimed: false });
+  });
+  it('an interrupted earlier attempt (only a temporary file left) is cleaned up and the claim completes', () => {
+    const root = tmp();
+    fs.writeFileSync(path.join(root, 'owner.json.tmp-0123456789abcdef'), '{"v":1,"owner":"uid:4242"');
+    expect(claimFirstOwner({ root, user: ME, now })).toEqual({ state: 'OK', claimed: true });
+    expect(fs.readdirSync(root)).toEqual([OWNER_FILE]);
+  });
+  it('two starts at the same moment: exactly one owner, the other start sees the result', () => {
+    const root = tmp();
+    // the other start wins between our check and our write: our link fails with EEXIST and the record is not replaced
+    const realLink = fs.linkSync;
+    let raced = false;
+    (fs as any).linkSync = (a: fs.PathLike, b: fs.PathLike) => {
+      if (!raced) { raced = true; fs.writeFileSync(b, record('uid:4242')); }
+      return realLink(a, b);
+    };
+    try { expect(claimFirstOwner({ root, user: ME, now })).toEqual({ state: 'WRONG_ACCOUNT', claimed: false }); } finally { (fs as any).linkSync = realLink; }
+    expect(parseOwnerRecord(fs.readFileSync(path.join(root, OWNER_FILE), 'utf8'))?.owner).toBe('uid:4242');
+    expect(fs.readdirSync(root)).toEqual([OWNER_FILE]);
   });
 });

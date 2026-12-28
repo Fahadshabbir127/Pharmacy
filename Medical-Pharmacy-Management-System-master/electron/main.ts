@@ -18,7 +18,7 @@ import { Connection, ORIGIN, registerAppScheme } from './connection';
 import { handle, S, appInfo, confirm } from './ipc';
 import { dataRoot, dataRootOpen, openDataRoot, loadConfig, saveConfig, paths, protect, unprotect, log, logWriteFailures, DesktopConfig, canEncrypt } from './store';
 import { currentIdentity } from './identity';
-import { evaluateGate, resolveDataRoot, GateState } from './ownership';
+import { claimFirstOwner, evaluateGate, resolveDataRoot, GateState } from './ownership';
 import { loadOrCreateDesktopJwtSecret, DesktopJwtSecret } from './jwtKey';
 import { TEST_HOOKS, testEnv } from '../server/buildFlags';
 import { pinnedJson, pairWithHost } from '../server/lan/pinnedClient';
@@ -206,7 +206,14 @@ async function runOwnershipGate(): Promise<{ state: GateState; root?: string }> 
     userData: app.getPath('userData'),
   });
   if ('state' in r) return { state: r.state };
-  return { state: evaluateGate({ root: r.root, user: id.user }).state, root: r.root };
+  // V1: the first launch records this account as the owner when no owner is registered yet (never replaces one)
+  let res;
+  try { res = claimFirstOwner({ root: r.root, user: id.user }); } catch (e: any) {
+    log('gate', `owner registration failed: ${e?.code ?? e?.name ?? 'error'}`);
+    return { state: evaluateGate({ root: r.root, user: id.user }).state };
+  }
+  if (res.claimed) log('gate', 'this Windows account was registered as the owner of the pharmacy data (first launch)');
+  return { state: res.state, root: r.root };
 }
 
 function buildMenu() {
