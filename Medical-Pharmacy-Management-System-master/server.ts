@@ -664,171 +664,24 @@ async function startServer() {
   // API Routes
 
   // Rate Limiting Maps
-  const otpRateMap = new Map<string, { count: number; resetAt: number }>();
+  // V1: the e-mail one-time-code sign-in and public self-registration endpoints answer 410 Gone. They read, create
+  // and change nothing (no code, no token, no user, store or otp_verifications row) and give the same answer for
+  // every input, so they reveal nothing about which accounts exist.
+  const featureDisabled = (code: string, message: string) => (_req: express.Request, res: express.Response) => {
+    res.status(410).json({ error: message, code });
+  };
   const loginAttemptsMap = new Map<string, { attempts: number; lockedUntil: number }>();
 
   // 1. Auth API
 
-  // Send Email OTP for Registration (Rate limited to 3 per 10 mins per email)
-  app.post('/api/auth/send-otp', tx((req, res) => {
-    const rawEmail = sanitizeInput(req.body.email);
-    const cleanEmail = rawEmail.toLowerCase();
-    
-    if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail.length > 100) {
-      return res.status(400).json({ error: 'Valid email address is required for OTP sending' });
-    }
+  // V1: registration one-time codes are disabled (the code was returned in the response; no e-mail is sent)
+  app.post('/api/auth/send-otp', featureDisabled('SELF_REGISTRATION_DISABLED', 'Self-registration is not available. Ask the pharmacy administrator to create your account.'));
 
-    // Rate Limiter Check
-    const now = Date.now();
-    const rateInfo = otpRateMap.get(cleanEmail) || { count: 0, resetAt: now + 10 * 60 * 1000 };
-    if (now > rateInfo.resetAt) {
-      rateInfo.count = 0;
-      rateInfo.resetAt = now + 10 * 60 * 1000;
-    }
+  // V1: public user self-registration is disabled; accounts are created by an administrator
+  app.post('/api/auth/register', featureDisabled('SELF_REGISTRATION_DISABLED', 'Self-registration is not available. Ask the pharmacy administrator to create your account.'));
 
-    if (rateInfo.count >= 3) {
-      logAudit(null, cleanEmail, 'OTP_RATE_LIMIT', `OTP generation rate limit exceeded for ${cleanEmail}`, 'OTP', undefined, req);
-      return res.status(429).json({ error: 'Too many OTP requests. Please wait 10 minutes before requesting another verification code.' });
-    }
-
-    rateInfo.count += 1;
-    otpRateMap.set(cleanEmail, rateInfo);
-
-    // Generate 6-digit OTP
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    db.run("INSERT INTO otp_verifications (email, otp_code, expires_at) VALUES (?, ?, ?)", [
-      cleanEmail, otpCode, expiresAt
-    ]);
-
-    logAudit(null, cleanEmail, 'OTP_SENT', `Generated registration OTP code for email: ${cleanEmail}`, 'OTP', undefined, req);
-
-    res.json({
-      message: `OTP Code generated and sent to ${cleanEmail}`,
-      otp_code: otpCode // Returned for easy verification in UI demo mode
-    });
-  }));
-
-  // User Registration with OTP (Role Manipulation & Replay Attack Protected)
-  app.post('/api/auth/register', tx((req, res) => {
-    const { email, phone, fullName, password, role, otp_code } = req.body;
-
-    const cleanEmail = sanitizeInput(email).toLowerCase();
-    const cleanName = sanitizeInput(fullName);
-    const cleanPhone = sanitizeInput(phone);
-    const cleanOtp = sanitizeInput(otp_code);
-
-    if (!cleanEmail || !password || !cleanName || !cleanOtp) {
-      return res.status(400).json({ error: 'Email, Full Name, Password, and OTP code are required' });
-    }
-
-    if (!isPasswordStrong(password)) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters long and contain both letters and numbers/symbols.' });
-    }
-
-    // Verify OTP
-    const validOtp = queryOne<any>(`
-      SELECT * FROM otp_verifications 
-      WHERE email = ? AND otp_code = ? AND expires_at >= CURRENT_TIMESTAMP
-      ORDER BY id DESC LIMIT 1
-    `, [cleanEmail, cleanOtp]);
-
-    if (!validOtp) {
-      return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
-    }
-
-    // Check if user already exists
-    const existing = queryOne<any>("SELECT id FROM users WHERE username = ? OR email = ?", [cleanEmail, cleanEmail]);
-    if (existing) {
-      return res.status(400).json({ error: 'An account with this email address already exists.' });
-    }
-
-    const passHash = bcrypt.hashSync(password, 10);
-    // STAGE 1 SECURITY: Self-registration CANNOT request ADMIN role under any circumstances
-    const userRole = role === 'STAFF' ? 'STAFF' : 'CUSTOMER';
-    const status = 'PENDING'; // EVERY new user registration requires Admin approval!
-
-    db.run(`
-      INSERT INTO users (username, password_hash, role, full_name, email, phone, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `, [cleanEmail, passHash, userRole, cleanName, cleanEmail, cleanPhone || '', status]);
-
-    // STAGE 2 SECURITY: Delete verified OTP code to prevent OTP replay manipulation
-    db.run("DELETE FROM otp_verifications WHERE email = ?", [cleanEmail]);
-
-
-    const newUser = queryOne<any>("SELECT id FROM users WHERE username = ?", [cleanEmail]);
-
-    logAudit(newUser ? newUser.id : null, cleanName, 'USER_REGISTER', `New user registered (${cleanEmail}, Role: ${userRole}). Awaiting Admin Approval.`, 'USER', newUser ? newUser.id : undefined, req);
-
-    res.json({
-      message: `Registration submitted successfully! Your account is currently PENDING verification by the Admin. You can log in once approved by ${storeLabel()} Admin.`
-    });
-  }));
-
-  // Register New Store / Pharmacy Tenant
-  app.post('/api/auth/register-store', tx((req, res) => {
-    const { storeName, ownerName, ownerEmail, phone, password, address, city, otp_code } = req.body;
-    if (!storeName || !ownerName || !ownerEmail || !password || !otp_code) {
-      return res.status(400).json({ error: 'Store name, owner name, owner email, password, and verification code are required.' });
-    }
-
-    const cleanEmail = ownerEmail.trim().toLowerCase();
-    const cleanOtp = otp_code.trim();
-
-    // Verify OTP code
-    const validOtp = queryOne<any>(`
-      SELECT id FROM otp_verifications 
-      WHERE email = ? AND otp_code = ? AND expires_at >= CURRENT_TIMESTAMP
-      ORDER BY id DESC LIMIT 1
-    `, [cleanEmail, cleanOtp]);
-
-    if (!validOtp) {
-      return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
-    }
-
-    if (!isPasswordStrong(password)) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters long and contain both letters and numbers/symbols.' });
-    }
-
-    // 1. Create new store tenant
-    db.run(`
-      INSERT INTO tenants (name, owner_name, owner_email, phone, address, city, status, plan)
-      VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', 'PRO')
-    `, [storeName, ownerName, cleanEmail, phone || '', address || '', city || 'Lahore']);
-
-    const tenant = queryOne<any>("SELECT id FROM tenants WHERE owner_email = ?", [cleanEmail]);
-    const tenantId = tenant ? tenant.id : 1;
-
-    // 2. Create or Update Owner User Account (ADMIN of this store)
-    const passHash = bcrypt.hashSync(password, 10);
-    const existing = queryOne<any>("SELECT id FROM users WHERE username = ? OR email = ?", [cleanEmail, cleanEmail]);
-
-    if (existing) {
-      db.run(`
-        UPDATE users
-        SET tenant_id = ?, role = 'ADMIN', password_hash = ?, full_name = ?, email = ?, status = 'APPROVED'
-        WHERE id = ?
-      `, [tenantId, passHash, ownerName, cleanEmail, existing.id]);
-    } else {
-      db.run(`
-        INSERT INTO users (username, password_hash, role, full_name, email, phone, status, tenant_id)
-        VALUES (?, ?, 'ADMIN', ?, ?, ?, 'APPROVED', ?)
-      `, [cleanEmail, passHash, ownerName, cleanEmail, phone || '', tenantId]);
-    }
-
-    // Cleanup OTP
-    db.run("DELETE FROM otp_verifications WHERE email = ?", [cleanEmail]);
-
-    const newUser = queryOne<any>("SELECT id FROM users WHERE username = ?", [cleanEmail]);
-    logAudit(newUser ? newUser.id : null, ownerName, 'TENANT_REGISTER', `New Pharmacy Store registered (${storeName}, ID: ${tenantId}, Owner: ${cleanEmail})`, 'TENANT', tenantId, req);
-
-    res.json({
-      message: `Pharmacy store "${storeName}" registered successfully! You can now log in as Store Admin.`,
-      tenant_id: tenantId
-    });
-  }));
+  // V1: public store self-registration is disabled (it could take over an existing account by e-mail)
+  app.post('/api/auth/register-store', featureDisabled('SELF_REGISTRATION_DISABLED', 'Self-registration is not available. Ask the pharmacy administrator to create your account.'));
 
   // Super Admin Management APIs
   app.get('/api/superadmin/metrics', authenticateToken, requireRoles(['SUPER_ADMIN']), (req, res) => {
@@ -1200,124 +1053,11 @@ async function startServer() {
     });
   }));
 
-  // Send Login OTP via Email
-  app.post('/api/auth/send-login-otp', tx((req, res) => {
-    const rawEmail = sanitizeInput(req.body.email);
-    const cleanEmail = rawEmail.toLowerCase().trim();
+  // V1: sign-in with an e-mail one-time code is disabled
+  app.post('/api/auth/send-login-otp', featureDisabled('OTP_LOGIN_DISABLED', 'Sign-in with an e-mail code is not available. Sign in with your user name and password.'));
 
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      return res.status(400).json({ error: 'A valid email address is required.' });
-    }
-
-    const user = queryOne<any>("SELECT * FROM users WHERE email = ? OR username = ?", [cleanEmail, cleanEmail]);
-    if (!user) {
-      return res.status(404).json({ error: 'No registered user account found for this email address.' });
-    }
-
-    if (user.status === 'SUSPENDED' || user.status === 'REJECTED' || user.status === 'ARCHIVED' || user.archived_at) {
-      return res.status(403).json({ error: `Account is ${user.status.toLowerCase()}. Please contact Admin.` });
-    }
-
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    db.run("INSERT INTO otp_verifications (email, otp_code, expires_at) VALUES (?, ?, ?)", [
-      cleanEmail, otpCode, expiresAt
-    ]);
-
-    logAudit(user.id, user.full_name, 'LOGIN_OTP_SENT', `Generated Login OTP for email: ${cleanEmail}`, 'AUTH', user.id, req);
-
-    res.json({
-      message: `Login OTP code generated and sent to ${cleanEmail}`,
-      otp_code: otpCode // Returned for demo / testing
-    });
-  }));
-
-  // Verify Login OTP & Login User
-  app.post('/api/auth/login-otp', tx((req, res) => {
-    const { email, otp_code } = req.body;
-    const cleanEmail = sanitizeInput(email).toLowerCase().trim();
-    const cleanOtp = sanitizeInput(otp_code).trim();
-
-    if (!cleanEmail || !cleanOtp) {
-      return res.status(400).json({ error: 'Email and OTP code are required.' });
-    }
-
-    const validOtp = queryOne<any>(`
-      SELECT * FROM otp_verifications 
-      WHERE email = ? AND otp_code = ? AND expires_at >= CURRENT_TIMESTAMP
-      ORDER BY id DESC LIMIT 1
-    `, [cleanEmail, cleanOtp]);
-
-    if (!validOtp) {
-      return res.status(400).json({ error: 'Invalid or expired OTP login code.' });
-    }
-
-    const user = queryOne<any>("SELECT * FROM users WHERE email = ? OR username = ?", [cleanEmail, cleanEmail]);
-    if (!user) {
-      return res.status(404).json({ error: 'User account not found.' });
-    }
-
-    if (user.status === 'PENDING') {
-      return res.status(403).json({ error: 'Your account is pending verification by the Admin.' });
-    }
-    if (user.status === 'SUSPENDED') {
-      return res.status(403).json({ error: 'Your account access has been suspended.' });
-    }
-    if (user.status === 'ARCHIVED' || user.archived_at) {
-      return res.status(403).json({ error: 'This account has been archived and can no longer sign in.' });
-    }
-
-    // Clear used OTP
-    db.run("DELETE FROM otp_verifications WHERE email = ?", [cleanEmail]);
-
-    let tenantName = storeLabel();
-    let tenantStatus = 'ACTIVE';
-    let allowedServices = 'POS_BILLING,INVENTORY,UDHAR_KHATTA,PURCHASES,REPORTS,EMAIL_ALERTS,USER_VERIFY,USER_REGISTER,USER_RESET_PASSWORD,AUDIT_LOGS,SETTINGS,CUSTOMER_PORTAL';
-
-    if (user.tenant_id) {
-      const tenant = queryOne<any>("SELECT name, status, allowed_services FROM tenants WHERE id = ?", [user.tenant_id]);
-      if (tenant) {
-        tenantName = tenant.name;
-        tenantStatus = tenant.status;
-        if (tenant.allowed_services) allowedServices = tenant.allowed_services;
-      }
-    }
-
-    if (user.role === 'STAFF' && user.allowed_services !== null && user.allowed_services !== undefined) {
-      allowedServices = user.allowed_services;
-    }
-
-    const tokenPayload: UserTokenPayload = {
-      id: user.id,
-      username: user.username,
-      role: user.role,
-      fullName: user.full_name,
-      customerId: user.customer_id
-    };
-
-    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '7d' });
-
-    logAudit(user.id, user.full_name, 'LOGIN_SUCCESS_OTP', `User logged in via Email OTP (${user.username}, Role: ${user.role})`, 'AUTH', user.id, req);
-
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-        fullName: user.full_name,
-        email: user.email,
-        phone: user.phone,
-        status: user.status,
-        tenant_id: user.tenant_id || 1,
-        tenant_name: tenantName,
-        tenant_status: tenantStatus,
-        allowed_services: allowedServices,
-        customerId: user.customer_id
-      }
-    });
-  }));
+  // V1: sign-in with an e-mail one-time code is disabled (it returned the code in the response; no e-mail is sent)
+  app.post('/api/auth/login-otp', featureDisabled('OTP_LOGIN_DISABLED', 'Sign-in with an e-mail code is not available. Sign in with your user name and password.'));
 
   app.get('/api/auth/me', authenticateToken, (req: AuthRequest, res) => {
     const user = queryOne<any>("SELECT id, username, role, full_name, email, phone, status, allowed_services, tenant_id, customer_id FROM users WHERE id = ?", [req.user!.id]);

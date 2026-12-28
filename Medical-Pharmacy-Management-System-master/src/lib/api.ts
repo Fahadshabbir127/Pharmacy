@@ -195,35 +195,6 @@ export const api = {
     setCurrentUser(data.user);
     return data;
   },
-  sendLoginOtp: (email: string) =>
-    request<{ message: string; otp_code?: string }>('/auth/send-login-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    }),
-  loginWithOtp: async (email: string, otp_code: string) => {
-    const data = await request<{ token: string; user: User }>('/auth/login-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email, otp_code }),
-    });
-    setAuthToken(data.token);
-    setCurrentUser(data.user);
-    return data;
-  },
-  sendOtp: (email: string) =>
-    request<{ message: string; otp_code?: string }>('/auth/send-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    }),
-  register: (regData: { email: string; phone?: string; fullName: string; password: string; role: string; otp_code: string }) =>
-    request<{ message: string }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(regData),
-    }),
-  registerStore: (data: { storeName: string; ownerName: string; ownerEmail: string; phone?: string; password: string; address?: string; city?: string; otp_code: string }) =>
-    request<{ message: string; tenant_id: number }>('/auth/register-store', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
   getMe: () => request<{ user: User }>('/auth/me'),
   /** Phase 8b: tells the host to end this session's live-event streams (best effort; tokens are stateless). */
   logout: () => request<{ loggedOut: boolean; closedStreams: number }>('/auth/logout', { method: 'POST', body: '{}' }),
