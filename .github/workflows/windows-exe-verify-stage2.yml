@@ -48,7 +48,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -98,7 +98,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -209,8 +209,9 @@ jobs:
           if (-not $cmd.Ok) { Set-BpxResult I15 'FAIL' $cmd.Code; Set-BpxBlocked I15; Set-BpxDependents $ids 'BLOCKED' 'I15'; exit 0 }
           Set-BpxResult I15 'PASS'
           $u = Invoke-BpxUninstall $cmd $inst.Entry $inst.Folder @($inst.NewShortcuts)
-          if ($u -ne 'OK') { Set-BpxResult I16 'FAIL' $u; Set-BpxBlocked I16; Set-BpxDependents $ids 'BLOCKED' 'I16'; exit 0 }
-          Set-BpxResult I16 'PASS'
+          if ($u -eq 'EMPTY_FOLDER_LEFT') { Set-BpxResult I16 'FINDING' 'EMPTY_INSTALL_FOLDER_LEFT' } # owner decision: not a failure; I17-I19 still run
+          elseif ($u -ne 'OK') { Set-BpxResult I16 'FAIL' $u; Set-BpxBlocked I16; Set-BpxDependents $ids 'BLOCKED' 'I16'; exit 0 }
+          else { Set-BpxResult I16 'PASS' }
           $post = New-BpxSnapshot $roots (Get-BpxKeyPaths $root)
           Save-BpxSnapshot $post 'post-uninstall'
           $d = @(Compare-BpxSnapshot $pre $post)
@@ -279,7 +280,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -527,7 +528,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -777,7 +778,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -937,7 +938,7 @@ jobs:
           $body = foreach ($l in $lines[($b + 1)..($e - 1)]) { if ($l -eq '#') { '' } elseif ($l.StartsWith('# ')) { $l.Substring(2) } else { throw 'harness library: unexpected line' } }
           $lib = (@($body) -join "`n") + "`n"
           $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lib))).Replace('-', '').ToLowerInvariant()
-          if ($sha -ne 'fd9e051136ae82dcaeec4187b819f4fae86d57882fae74662e9c2d3713152486') { throw "harness library SHA-256 mismatch" }
+          if ($sha -ne 'dd1e1420ab1a0b5dcc88185a8c6fe176dede4c63c1991957a74f309bfcb7ecab') { throw "harness library SHA-256 mismatch" }
           $dir = Join-Path $env:RUNNER_TEMP 'bpx-state'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           [IO.File]::WriteAllText((Join-Path $dir 'lib.ps1'), $lib, [Text.UTF8Encoding]::new($false))
@@ -1084,7 +1085,7 @@ jobs:
           $probeIds = @('I07', 'S00', 'T06')
           $reg = [ordered]@{
             'verify-artifact' = $verify
-            'installer' = Merge $common (Ids @('I01', 'I02', 'I03', 'I04') $CHK) (Ids @('I05', 'I06') $CHKF) (Ids @('I07') $PROBE) (Ids @('I08', 'I09', 'I10', 'I11') $UI) (Ids @('I12') $CHK) (Ids @('I13', 'I14') $UI) (Ids @('I15', 'I16') $CHK) (Ids @('I17') $UI) (Ids @('I18') $CHK) (Ids @('I19') $UI)
+            'installer' = Merge $common (Ids @('I01', 'I02', 'I03', 'I04') $CHK) (Ids @('I05', 'I06') $CHKF) (Ids @('I07') $PROBE) (Ids @('I08', 'I09', 'I10', 'I11') $UI) (Ids @('I12') $CHK) (Ids @('I13', 'I14') $UI) (Ids @('I15') $CHK) (Ids @('I16') $CHKF) (Ids @('I17') $UI) (Ids @('I18') $CHK) (Ids @('I19') $UI)
             'permissions-pre-backup' = Merge $common (Ids @('PI', 'P01', 'P03') $PRE) (Ids @('P00') $K) (Ids @('PH2', 'PH1') $HU) (Ids @('A', 'B1', 'B2', 'B3', 'B4', 'B5') $DIAG) (Ids @('P05') $HU) (Ids @('C', 'D', 'E1', 'E2', 'Z') $DIAG)
             'permissions-post-backup' = Merge $common (Ids @('PI', 'P01', 'P02', 'P03') $PRE) (Ids @('P00') $K) (Ids @('PH2', 'PH1') $HU) (Ids @('A', 'B1', 'B2', 'B3', 'B4', 'B5') $DIAG) (Ids @('P05') $HU) (Ids @('C', 'D', 'E1', 'E2', 'E3', 'Z') $DIAG)
             'portable' = Merge $common (Ids @('T01', 'T02', 'T03', 'T04', 'T05') $CHK) (Ids @('T06') $PROBE) (Ids @('T07') $UI) (Ids @('T08') $CHK) (Ids @('T09', 'T10') $UI) (Ids @('T11') $CHK) (Ids @('T12') $UI)
@@ -2026,6 +2027,23 @@ jobs:
 #     Write-Host ("second-account start diagnosis: app log {0}: {1}" -f (Get-BpxPathLabel $f ''), $(if (Test-Path -LiteralPath $f) { 'exists' } else { 'absent' }))
 #   }
 # }
+# # After the uninstall wait ran out: 'OK' if everything is gone at either check, 'EMPTY_FOLDER_LEFT' if the only
+# # remainder is the install folder itself, empty with no listing errors at both checks (30 s apart), '' otherwise.
+# # The registry key, the shortcuts and the temporary uninstaller are checked at both points as in the wait loop.
+# function Get-BpxEmptyFolderVerdict($Entry, [string]$Folder, $Shortcuts) {
+#   foreach ($pass in 1, 2) {
+#     if ($pass -eq 2) { Start-Sleep -Seconds 30 }
+#     if (@(Get-BpxUninstallKeys | Where-Object { $_.Id -eq $Entry.Id }).Count) { return '' }
+#     if (@($Shortcuts | Where-Object { Test-Path -LiteralPath $_.Path }).Count) { return '' }
+#     if (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -match '^(Au_|Un)[A-Za-z0-9_]*\.exe$' }).Count) { return '' }
+#     if (-not (Test-Path -LiteralPath $Folder)) { return 'OK' } # all four conditions of the wait loop now hold
+#     $l = Get-BpxDirListing $Folder
+#     # a real, readable, empty directory only (not a link or junction, no entries, no listing errors)
+#     if ($l.Entries.Count -ne 0 -or $l.Errors.Count -ne 0 -or $l.Attributes -notmatch '\bDirectory\b' -or $l.Attributes -match 'ReparsePoint') { return '' }
+#   }
+#   Write-Host 'uninstall: only the empty install folder is left (verified twice, 30 s apart): EMPTY_FOLDER_LEFT'
+#   return 'EMPTY_FOLDER_LEFT'
+# }
 # function Invoke-BpxUninstall($Cmd, $Entry, [string]$Folder, $Shortcuts) {
 #   $a = @{ FilePath = $Cmd.Path; PassThru = $true }
 #   if ($Cmd.Args.Count) { $a.ArgumentList = $Cmd.Args }
@@ -2044,6 +2062,11 @@ jobs:
 #   } while ((Get-Date) -lt $until)
 #   # diagnosis only: it can never change the result
 #   try { Write-BpxUninstallDiagnosis $Entry $Folder $Shortcuts } catch { Write-Host "uninstall diagnosis failed: $($_.Exception.GetType().Name)" }
+#   # Owner decision (Stage 2 run 6): if the ONLY thing left is the install folder itself, verified empty with no
+#   # listing errors now and again 30 s later, the result is EMPTY_FOLDER_LEFT (I16 = FINDING). Anything else, or any
+#   # error while checking, stays UNINSTALL_INCOMPLETE (I16 = FAIL).
+#   $v = try { Get-BpxEmptyFolderVerdict $Entry $Folder $Shortcuts } catch { Write-Host "empty-folder check failed: $($_.Exception.GetType().Name)"; '' }
+#   if ($v -eq 'OK' -or $v -eq 'EMPTY_FOLDER_LEFT') { return $v }
 #   return 'UNINSTALL_INCOMPLETE'
 # }
 # # The data-folder line of the app's start-up log (only the path is used; nothing else from the log is printed).
