@@ -34,10 +34,18 @@ describe('V1 pilot: fresh installation to backup, restore and restart', () => {
     expect(fs.existsSync(path.join(inst.dataRoot, 'owner.json'))).toBe(true);
   });
 
-  it('first-run setup: pharmacy name and administrator; then the normal login works and wrong passwords do not', async () => {
+  it('first-run setup: pharmacy name and administrator; then the password sign-in works, wrong passwords do not, and there is no OTP sign-in', async () => {
     await runWizardLocal(inst.win, 'standalone', ADMIN);
     await inst.win.waitForSelector(`text=${ADMIN.store}`, { timeout: 30_000 });
     expect((await apiFromRenderer(inst.win, 'POST', '/auth/login', { username: ADMIN.user, password: 'wrong-password' })).status).toBe(401);
+    // V1: the sign-in screen offers only user name and password (no e-mail one-time-code sign-in)
+    const text = await inst.win.evaluate(() => document.body.innerText);
+    expect(text).not.toMatch(/OTP|one-time|verification code/i);
+    expect(await inst.win.locator('input[type=email]').count()).toBe(0);
+    expect(await inst.win.locator('input[type=password]').count()).toBe(1);
+    const otp = await apiFromRenderer(inst.win, 'POST', '/auth/send-login-otp', { email: 'pilot@test.local' });
+    expect(otp.status).toBe(410);
+    expect(JSON.stringify(otp.body)).not.toMatch(/otp_code|token/);
     await loginUi(inst.win, ADMIN.user, ADMIN.password);
   }, 120_000);
 

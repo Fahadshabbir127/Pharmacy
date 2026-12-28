@@ -1,5 +1,5 @@
 /**
- * Characterisation: authentication, authorisation, OTP, tenant/customer isolation.
+ * Characterisation: authentication, authorisation, tenant/customer isolation, and the disabled OTP/self-registration endpoints.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import jwt from 'jsonwebtoken';
@@ -131,76 +131,139 @@ describe('auth & authorisation', () => {
   });
 });
 
-describe('OTP flows', () => {
+describe('[FIXED S4] V1: e-mail one-time-code sign-in and public self-registration are disabled', () => {
+  // Before V1 these endpoints returned the one-time code in the response (no e-mail was ever sent), so anyone who
+  // knew an e-mail address could sign in, and register-store could take over an existing account. They now answer
+  // 410 Gone and read, create and change nothing.
+  const SELF_REG = { code: 'SELF_REGISTRATION_DISABLED', error: 'Self-registration is not available. Ask the pharmacy administrator to create your account.' };
+  const OTP_LOGIN = { code: 'OTP_LOGIN_DISABLED', error: 'Sign-in with an e-mail code is not available. Sign in with your user name and password.' };
+  const ENDPOINTS: [string, any, Record<string, unknown>][] = [
+    ['/auth/send-otp', SELF_REG, { email: 'newbie@test.local' }],
+    ['/auth/register', SELF_REG, { email: 'reg@test.local', fullName: 'Reg User', password: 'Passw0rd!', otp_code: '123456', role: 'ADMIN' }],
+    ['/auth/register-store', SELF_REG, { storeName: 'X', ownerName: 'X', ownerEmail: 'store@test.local', password: 'Passw0rd!', otp_code: '123456' }],
+    ['/auth/send-login-otp', OTP_LOGIN, { email: 'superadmin@khushipos.com' }],
+    ['/auth/login-otp', OTP_LOGIN, { email: 'superadmin@khushipos.com', otp_code: '123456' }],
+  ];
+  const SEEDED_EMAIL = 'seeded-otp@test.local';
+  const SEEDED_CODE = '654321';
+  const counts = async (dbFile: string) => {
+    const db = await openReadOnly(dbFile);
+    try {
+      return {
+        otp: one<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM otp_verifications')!.c,
+        users: one<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM users')!.c,
+        tenants: one<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM tenants')!.c,
+      };
+    } finally { db.close(); }
+  };
+
   let srv: RunningServer;
-  beforeAll(async () => { srv = await startServer(); });
-  afterAll(async () => { await srv?.stop(); });
-
-  it('[LEGACY-SECURITY S4] registration OTP code is returned in the API response', async () => {
-    const r = await new Api().post('/auth/send-otp', { email: 'newbie@test.local' });
-    expect(r.status).toBe(200);
-    expect(r.body.otp_code).toMatch(/^\d{6}$/);
-  });
-
-  it('registration with OTP creates a PENDING CUSTOMER that cannot log in until approved', async () => {
-    const api = new Api();
-    const otp = (await api.post('/auth/send-otp', { email: 'reg@test.local' })).body.otp_code;
-    const r = await api.post('/auth/register', { email: 'reg@test.local', fullName: 'Reg User', password: 'Passw0rd!', otp_code: otp, role: 'ADMIN' });
-    expect(r.status).toBe(200);
-    const db = await openReadOnly(srv.dbFile);
-    expect(one(db, "SELECT role, status FROM users WHERE username='reg@test.local'")).toEqual({ role: 'CUSTOMER', status: 'PENDING' });
-    const login = await api.post('/auth/login', { username: 'reg@test.local', password: 'Passw0rd!' });
-    expect(login.status).toBe(403);
-  });
-
-  it('OTP is single-use (replay rejected)', async () => {
-    const api = new Api();
-    const otp = (await api.post('/auth/send-otp', { email: 'once@test.local' })).body.otp_code;
-    expect((await api.post('/auth/register', { email: 'once@test.local', fullName: 'Once', password: 'Passw0rd!', otp_code: otp })).status).toBe(200);
-    expect((await api.post('/auth/register', { email: 'once2@test.local', fullName: 'Once', password: 'Passw0rd!', otp_code: otp })).status).toBe(400);
-  });
-
-  it('send-otp is rate limited to 3 per email per 10 minutes', async () => {
-    const api = new Api();
-    for (let i = 0; i < 3; i++) expect((await api.post('/auth/send-otp', { email: 'rate@test.local' })).status).toBe(200);
-    expect((await api.post('/auth/send-otp', { email: 'rate@test.local' })).status).toBe(429);
-  });
-
-  it('[LEGACY-SECURITY S4] login OTP is returned in the response and logs the user in', async () => {
-    const api = new Api();
-    const s = await api.post('/auth/send-login-otp', { email: 'superadmin@khushipos.com' });
-    expect(s.status).toBe(200);
-    expect(s.body.otp_code).toMatch(/^\d{6}$/);
-    const l = await api.post('/auth/login-otp', { email: 'superadmin@khushipos.com', otp_code: s.body.otp_code });
-    expect(l.status).toBe(200);
-    expect(l.body.user.role).toBe('SUPER_ADMIN');
-  });
-
-  it('[LEGACY-SECURITY] send-login-otp reveals whether an account exists (404 vs 200)', async () => {
-    expect((await new Api().post('/auth/send-login-otp', { email: 'nobody@nowhere.test' })).status).toBe(404);
-  });
-});
-
-describe('OTP expiry comparison', () => {
-  it('[LEGACY-BUG] an OTP that expired earlier the same UTC day is still accepted (ISO "T" vs SQLite " " text compare)', async (ctx) => {
-    const t = new Date();
-    if (t.getUTCHours() === 0 && t.getUTCMinutes() < 2) ctx.skip(); // cannot build a same-day expired OTP right after UTC midnight
-    let srv = await startServer();
-    const workDir = srv.workDir;
+  let workDir: string;
+  beforeAll(async () => {
+    // a valid, unexpired one-time code written straight into this TEST database (the table and its rows are kept in V1)
+    srv = await startServer();
+    workDir = srv.workDir;
     const dbFile = srv.dbFile;
     await srv.stop();
-    // expired 1 hour ago, same UTC day if possible
-    const now = new Date();
-    const expired = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 1)).toISOString();
+    const expires = new Date(Date.now() + 24 * 3600_000).toISOString();
     await editDbFile(dbFile, (db) => {
-      db.prepare("INSERT INTO otp_verifications (email, otp_code, expires_at) VALUES ('expired@test.local', '123456', ?)").run(expired);
+      db.prepare('INSERT INTO otp_verifications (email, otp_code, expires_at) VALUES (?, ?, ?)').run(SEEDED_EMAIL, SEEDED_CODE, expires);
+      db.prepare('INSERT INTO otp_verifications (email, otp_code, expires_at) VALUES (?, ?, ?)').run('superadmin@khushipos.com', SEEDED_CODE, expires);
     });
     srv = await startServer({ workDir });
-    try {
-      const r = await new Api().post('/auth/register', { email: 'expired@test.local', fullName: 'Exp', password: 'Passw0rd!', otp_code: '123456' });
-      expect(r.status).toBe(200); // expired, but accepted
-    } finally {
-      await srv.stop();
+  }, 120_000);
+  afterAll(async () => { await srv?.stop(); });
+
+  it('all five endpoints answer 410 Gone with a fixed code and message; no one-time code and no token in any answer', async () => {
+    for (const [route, expected, body] of ENDPOINTS) {
+      const r = await new Api().post(route, body);
+      expect(r.status, route).toBe(410);
+      expect(r.body, route).toEqual(expected);
+      expect(JSON.stringify(r.body), route).not.toMatch(/otp_code|token|\b\d{6}\b/);
     }
+  });
+
+  it('no one-time-code record, user or store is created, changed or deleted by any of them (existing records are kept)', async () => {
+    const before = await counts(srv.dbFile);
+    expect(before.otp).toBe(2); // the two seeded rows
+    for (const [route, , body] of ENDPOINTS) await new Api().post(route, body);
+    expect(await counts(srv.dbFile)).toEqual(before);
+    const db = await openReadOnly(srv.dbFile);
+    try {
+      expect(one(db, "SELECT COUNT(*) AS c FROM users WHERE username IN ('reg@test.local', 'store@test.local', 'newbie@test.local')")).toEqual({ c: 0 });
+    } finally { db.close(); }
+  });
+
+  it('a valid one-time code already in the database cannot be used to sign in or to register', async () => {
+    const l = await new Api().post('/auth/login-otp', { email: 'superadmin@khushipos.com', otp_code: SEEDED_CODE });
+    expect(l.status).toBe(410);
+    expect(l.body.token).toBeUndefined();
+    expect(l.body.user).toBeUndefined();
+    const r = await new Api().post('/auth/register', { email: SEEDED_EMAIL, fullName: 'Seeded', password: 'Passw0rd!', otp_code: SEEDED_CODE });
+    expect(r.status).toBe(410);
+    const s = await new Api().post('/auth/register-store', { storeName: 'S', ownerName: 'S', ownerEmail: SEEDED_EMAIL, password: 'Passw0rd!', otp_code: SEEDED_CODE });
+    expect(s.status).toBe(410);
+    expect((await counts(srv.dbFile)).otp).toBe(2); // the codes were not consumed or deleted either
+  });
+
+  it('register-store cannot take over an existing administrator account (password hash, role, store and status unchanged)', async () => {
+    const admin = new Api();
+    await admin.login('admin', 'admin123');
+    expect((await admin.post('/users', { username: 'owner2', password: 'Owner2pass!', fullName: 'Second Owner', role: 'ADMIN', email: 'owner2@test.local' })).status).toBe(200);
+    const read = async () => {
+      const db = await openReadOnly(srv.dbFile);
+      try { return one(db, "SELECT id, password_hash, role, tenant_id, status, email FROM users WHERE username = 'owner2'"); } finally { db.close(); }
+    };
+    const before = await read();
+    const tenantsBefore = (await counts(srv.dbFile)).tenants;
+    for (const ownerEmail of ['owner2@test.local', 'owner2']) {
+      const r = await new Api().post('/auth/register-store', { storeName: 'Takeover', ownerName: 'Attacker', ownerEmail, password: 'Attack3r!pass', otp_code: '000000' });
+      expect(r.status).toBe(410);
+    }
+    expect(await read()).toEqual(before);
+    expect((await counts(srv.dbFile)).tenants).toBe(tenantsBefore);
+    expect((await new Api().post('/auth/login', { username: 'owner2', password: 'Attack3r!pass' })).status).toBe(401);
+    expect((await new Api().post('/auth/login', { username: 'owner2', password: 'Owner2pass!' })).status).toBe(200);
+  });
+
+  it('existing and unknown e-mail addresses get identical answers (no account enumeration)', async () => {
+    for (const route of ['/auth/send-login-otp', '/auth/send-otp']) {
+      const known = await new Api().post(route, { email: 'superadmin@khushipos.com' });
+      const unknown = await new Api().post(route, { email: 'nobody@nowhere.test' });
+      expect(known.status).toBe(unknown.status);
+      expect(known.body).toEqual(unknown.body);
+    }
+  });
+
+  it('repeated requests (no rate-limit state) keep answering 410 and create nothing', async () => {
+    const before = await counts(srv.dbFile);
+    for (let i = 0; i < 10; i++) expect((await new Api().post('/auth/send-otp', { email: 'rate@test.local' })).status).toBe(410);
+    for (let i = 0; i < 10; i++) expect((await new Api().post('/auth/login-otp', { email: 'rate@test.local', otp_code: String(100000 + i) })).status).toBe(410);
+    expect(await counts(srv.dbFile)).toEqual(before);
+  });
+
+  it('a user created by an administrator still signs in with a password and gets a 7-day token', async () => {
+    const admin = new Api();
+    await admin.login('admin', 'admin123');
+    expect((await admin.post('/users', { username: 'cashier-v1', password: 'Cashier1pass!', fullName: 'Cashier V1', role: 'STAFF', email: 'cashier-v1@test.local' })).status).toBe(200);
+    const r = await new Api().post('/auth/login', { username: 'cashier-v1', password: 'Cashier1pass!' });
+    expect(r.status).toBe(200);
+    expect(r.body.user.role).toBe('STAFF');
+    const decoded: any = jwt.decode(r.body.token);
+    expect(decoded.exp - decoded.iat).toBe(7 * 24 * 3600);
+    // the e-mail of that user cannot be used to sign in without the password
+    expect((await new Api().post('/auth/send-login-otp', { email: 'cashier-v1@test.local' })).status).toBe(410);
+  });
+
+  it('a locked account stays locked: the disabled routes give no way around the password lockout', async () => {
+    const admin = new Api();
+    await admin.login('admin', 'admin123');
+    expect((await admin.post('/users', { username: 'locked-v1', password: 'Locked1pass!', fullName: 'Locked V1', role: 'STAFF', email: 'locked-v1@test.local' })).status).toBe(200);
+    const api = new Api();
+    for (let i = 0; i < 5; i++) await api.post('/auth/login', { username: 'locked-v1', password: 'wrong' });
+    expect((await api.post('/auth/login', { username: 'locked-v1', password: 'Locked1pass!' })).status).toBe(429);
+    expect((await api.post('/auth/send-login-otp', { email: 'locked-v1@test.local' })).status).toBe(410);
+    expect((await api.post('/auth/login-otp', { email: 'locked-v1@test.local', otp_code: SEEDED_CODE })).status).toBe(410);
+    expect((await api.post('/auth/login', { username: 'locked-v1', password: 'Locked1pass!' })).status).toBe(429);
   });
 });
