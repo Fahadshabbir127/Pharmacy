@@ -1,0 +1,183 @@
+# PROBE ONLY (branch probe/backup-acl, opened as a draft PR that is never merged).
+# Windows backup read-access probe: can a separate standard Windows account read BrainPharmX backup files?
+# Runs on a disposable GitHub-hosted Windows runner only, with throw-away data in a unique C:\ProgramData\BpxAclProbe-*
+# folder created by the TEST build (the production build would use the real data folder and is never used here).
+# Nothing is uploaded; results and access lists go to the job log and summary only.
+name: backup-acl-probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-acl-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  probe:
+    if: github.head_ref == 'probe/backup-acl'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: "Stage 0: environment and privileges"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'not a GitHub-hosted runner: refuse' }
+          if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'BrainTechPharmacyAI')) { throw 'a BrainPharmX data folder exists on this machine: refuse' }
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'administrator rights needed (account creation)' }
+          [Environment]::OSVersion.VersionString
+          "PowerShell $($PSVersionTable.PSVersion); pwsh at $((Get-Command pwsh).Source)"
+          "runner account $($id.Name); user SID $($id.User.Value); token default owner $($id.Owner.Value)"
+          "Secondary Logon service: $((Get-Service seclogon).Status) / $((Get-Service seclogon).StartType)"
+
+      - name: "Stage 1: unique probe folder under C:\\ProgramData"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(6)).ToLower()
+          $base = Join-Path $env:ProgramData "BpxAclProbe-$tag"
+          if ($base -notmatch '^[A-Za-z]:\\ProgramData\\BpxAclProbe-[0-9a-f]{12}$' -or (Test-Path -LiteralPath $base)) { throw 'unexpected or existing probe path' }
+          New-Item -ItemType Directory -Path $base | Out-Null
+          "BPX_PROBE_BASE=$base" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "BPX_PROBE_TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "probe folder: $base"
+
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+
+      - name: "Stage 2a: install and build the TEST variant"
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm run build:desktop:test
+          if ($LASTEXITCODE) { throw 'test build failed' }
+          if ((Get-Content dist-electron/build-flags.json -Raw | ConvertFrom-Json).testHooks -ne $true) { throw 'not a test build: refuse' }
+
+      - name: "Stage 2b: disposable data, encrypted backup and pre-restore copy (test build, probe folder only)"
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:BPX_PROBE_BASE -notmatch '^[A-Za-z]:\\ProgramData\\BpxAclProbe-[0-9a-f]{12}$') { throw 'unexpected probe path' }
+          npx vitest run -c vitest.e2e.config.ts tests/e2e/acl-probe-data.e2e.ts
+          if ($LASTEXITCODE) { throw 'probe data setup failed (probe INCONCLUSIVE)' }
+          if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'BrainTechPharmacyAI')) { throw 'the real data folder appeared: stop' }
+
+      - name: "Stage 3: access lists as the runner account"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $data = Join-Path $env:BPX_PROBE_BASE 'data\data'
+          $targets = [ordered]@{
+            db         = Join-Path $data 'pharmacy.sqlite'
+            preRestore = (Get-ChildItem -LiteralPath (Join-Path $data 'backups') -Filter 'pre-restore-*.sqlite' | Select-Object -First 1).FullName
+            btbackup   = (Get-ChildItem -LiteralPath (Join-Path $data 'backups\encrypted') -Filter '*.btbackup' | Select-Object -First 1).FullName
+            work       = Join-Path $data 'backups\.work'
+            encrypted  = Join-Path $data 'backups\encrypted'
+          }
+          foreach ($k in $targets.Keys) { if (-not $targets[$k] -or -not (Test-Path -LiteralPath $targets[$k])) { throw "missing target $k (probe INCONCLUSIVE)" } }
+          $targets | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'bpx-targets.json') -Encoding utf8
+          "== ProgramData (baseline)"; icacls $env:ProgramData
+          foreach ($p in @($env:BPX_PROBE_BASE, (Join-Path $env:BPX_PROBE_BASE 'data'), $data, (Join-Path $data 'backups'))) { "== $p"; icacls $p }
+          foreach ($k in $targets.Keys) { "== $k"; icacls $targets[$k]; "SDDL: " + (Get-Acl -LiteralPath $targets[$k]).Sddl }
+
+      - name: "Stages 4-6: throw-away standard account; read and list probes as that account"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $acct = "bpxprobe$($env:BPX_PROBE_TAG.Substring(0, 6))"
+          "BPX_PROBE_ACCT=$acct" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $pw = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(18)) + 'aA1!'
+          "::add-mask::$pw"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name $acct -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'BrainPharmX ACL probe (throw-away)' | Out-Null
+          Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $acct
+          if (@(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like "*\$acct" }).Count) { throw 'probe account is an administrator: abort' }
+          "probe account $acct created (member of Users only)"
+          $t = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'bpx-targets.json') -Raw | ConvertFrom-Json
+          $x = Join-Path $env:BPX_PROBE_BASE 'exchange'
+          New-Item -ItemType Directory -Path $x | Out-Null
+          icacls $x /grant "${acct}:(OI)(CI)M" | Out-Null
+          $probe = @'
+          param([string]$Db, [string]$Pre, [string]$Btb, [string]$Work, [string]$Enc, [string]$Out)
+          $r = [ordered]@{ whoami = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+          function Classify($e) { while ($e.InnerException) { $e = $e.InnerException }; if ($e -is [UnauthorizedAccessException]) { 'DENIED' } elseif ($e -is [IO.FileNotFoundException] -or $e -is [IO.DirectoryNotFoundException]) { 'ABSENT' } else { 'ERROR:' + $e.GetType().Name } }
+          function ReadHead([string]$P, [string]$Kind) {
+            try {
+              $s = [IO.File]::Open($P, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+              try { $b = New-Object byte[] 16; $n = $s.Read($b, 0, 16) } finally { $s.Dispose() }
+              if ($Kind -eq 'sqlite' -and [Text.Encoding]::ASCII.GetString($b, 0, 15) -eq 'SQLite format 3') { 'READABLE_PLAINTEXT_SQLITE' } else { "READABLE_$n" }
+            } catch { Classify $_.Exception }
+          }
+          function List([string]$P) { try { [void][IO.Directory]::GetFileSystemEntries($P); 'LISTABLE' } catch { Classify $_.Exception } }
+          $r.db = ReadHead $Db 'sqlite'
+          $r.preRestore = ReadHead $Pre 'sqlite'
+          $r.btbackup = ReadHead $Btb 'bin'
+          $r.listWork = List $Work
+          $r.listEncrypted = List $Enc
+          $r.dbWrite = try { $s = [IO.File]::Open($Db, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite); $s.Dispose(); 'WRITABLE' } catch { Classify $_.Exception }
+          $r | ConvertTo-Json | Set-Content -LiteralPath $Out -Encoding utf8
+          '@
+          Set-Content -LiteralPath (Join-Path $x 'probe.ps1') -Encoding utf8 -Value $probe
+          $out = Join-Path $x 'result.json'
+          $cred = [pscredential]::new($acct, $sec)
+          $probeArgs = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $x 'probe.ps1'), '-Db', $t.db, '-Pre', $t.preRestore, '-Btb', $t.btbackup, '-Work', $t.work, '-Enc', $t.encrypted, '-Out', $out)
+          $p = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $probeArgs -Credential $cred -LoadUserProfile -WorkingDirectory $x -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'probe timed out (INCONCLUSIVE)' }
+          if (-not (Test-Path -LiteralPath $out)) { throw 'no probe result (INCONCLUSIVE)' }
+          Copy-Item -LiteralPath $out -Destination (Join-Path $env:RUNNER_TEMP 'bpx-result.json')
+          Get-Content -LiteralPath $out -Raw
+
+      - name: "Stage 7: verdict"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $r = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'bpx-result.json') -Raw | ConvertFrom-Json
+          if ($r.whoami -notlike "*\$env:BPX_PROBE_ACCT") { throw "the probe did not run as the test account ($($r.whoami)): INCONCLUSIVE" }
+          $rows = @(
+            @('listWork', '.work folder listing', 'DENIED', 'LISTABLE'),
+            @('listEncrypted', 'encrypted folder listing', 'DENIED', 'LISTABLE'),
+            @('btbackup', 'encrypted backup file read', 'DENIED', 'READABLE'),
+            @('preRestore', 'pre-restore safety copy read (W1)', 'DENIED', 'READABLE'),
+            @('db', 'pharmacy.sqlite read (W2)', 'DENIED', 'READABLE'),
+            @('dbWrite', 'pharmacy.sqlite open for writing', 'DENIED', 'WRITABLE'))
+          $inconclusive = $false
+          $lines = @('| Probe | Result | Verdict |', '|---|---|---|')
+          foreach ($row in $rows) {
+            $v = [string]$r.($row[0])
+            $verdict = if ($v -eq $row[2]) { 'PASS' } elseif ($v.StartsWith($row[3])) { 'FAIL' } else { $inconclusive = $true; 'INCONCLUSIVE' }
+            $lines += "| $($row[1]) | $v | $verdict |"
+          }
+          $lines | ForEach-Object { $_ }
+          $lines | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($inconclusive) { throw 'at least one probe was inconclusive' }
+
+      - name: "Stage 8: cleanup (always)"
+        if: always()
+        run: |
+          $acct = $env:BPX_PROBE_ACCT
+          if ($acct -and $acct -match '^bpxprobe[0-9a-f]{6}$' -and (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue)) {
+            $sid = (Get-LocalUser -Name $acct).SID.Value
+            Remove-LocalUser -Name $acct
+            for ($i = 0; $i -lt 5; $i++) { try { Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid | Remove-CimInstance -ErrorAction Stop; break } catch { Start-Sleep -Seconds 3 } }
+          }
+          $base = $env:BPX_PROBE_BASE
+          if ($base -and $base -match '^[A-Za-z]:\\ProgramData\\BpxAclProbe-[0-9a-f]{12}$' -and (Test-Path -LiteralPath $base)) {
+            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like '*electron*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+            icacls $base /reset /T /C /Q | Out-Null
+            Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if ($base -and (Test-Path -LiteralPath $base)) { 'WARNING: probe folder not fully removed' } else { 'probe folder removed' }
+          if ($acct -and (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue)) { 'WARNING: probe account still present' } else { 'probe account removed' }
+          Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'bpx-result.json'), (Join-Path $env:RUNNER_TEMP 'bpx-targets.json') -ErrorAction SilentlyContinue
