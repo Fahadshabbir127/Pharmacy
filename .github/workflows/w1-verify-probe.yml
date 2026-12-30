@@ -1,0 +1,143 @@
+# PROBE ONLY (branch verify/w1-c1c2-windows, opened as a draft PR that is never merged).
+# W1 C1/C2 Windows verification: PowerShell 5.1 runtime, the Windows-only C1/C2 tests (P2, P3, moveLegacy) listed
+# test by test, and a file-level permission probe as a throw-away standard Windows account.
+# Disposable GitHub-hosted runner only; synthetic data in RUNNER_TEMP\bpx-w1-<hex>. C:\ProgramData is never used, the
+# application is never started and no database is opened. Nothing is uploaded; results go to the log and summary.
+name: w1-verify-probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: w1-verify-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  probe:
+    if: github.head_ref == 'verify/w1-c1c2-windows'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: "Stage 0: environment, privileges, disposable folder"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'not a GitHub-hosted runner: refuse' }
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'administrator rights needed (account creation)' }
+          [Environment]::OSVersion.VersionString
+          "runner account $($id.Name); user SID $($id.User.Value); token default owner $($id.Owner.Value)"
+          $tag = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(6)).ToLower()
+          $root = Join-Path $env:RUNNER_TEMP "bpx-w1-$tag"
+          if ($root -notmatch '\\bpx-w1-[0-9a-f]{12}$' -or $root -match 'ProgramData' -or (Test-Path -LiteralPath $root)) { throw 'unexpected probe folder' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          "BPX_ROOT=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "BPX_TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "probe folder: $root"
+
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Medical-Pharmacy-Management-System-master/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          node --import tsx tests/probe/w1-c1c2-probe.mts selftest
+          if ($LASTEXITCODE) { throw 'probe selftest failed' }
+
+      - name: "Stage 1: PowerShell 5.1 runtime (the same powershell.exe the application uses)"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $out = & $ps -NoProfile -NonInteractive -NoLogo -Command '"{0}|{1}|{2}" -f $PSVersionTable.PSVersion, $ExecutionContext.SessionState.LanguageMode, $PSVersionTable.CLRVersion'
+          if ($LASTEXITCODE) { throw 'powershell.exe failed' }
+          "powershell.exe: $out"
+          $v, $mode, $clr = "$out".Trim().Split('|')
+          if (-not $v.StartsWith('5.1.')) { throw "not PowerShell 5.1 ($v)" }
+          if ($mode -ne 'FullLanguage') { throw "language mode $mode" }
+          "| PowerShell | $v | language $mode | CLR $clr |" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: "Stage 2: C1/C2 tests on Windows, listed test by test (P2, P3, moveLegacy must RUN)"
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'w1-vitest.log'
+          npx vitest run tests/unit/backup-private-dir.test.ts tests/unit/backup-safety-store.test.ts tests/unit/restore-ownership.test.ts tests/unit/restore-marker.test.ts tests/unit/backup-paths.test.ts --reporter=verbose 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          $text = (Get-Content -LiteralPath $log -Raw) -replace "`e\[[0-9;]*m", ''
+          $winRun = ([regex]::Matches($text, '(?m)^\s*[✓√].*W1 private files: Windows \(real access lists through PowerShell\)')).Count
+          $winOld = ([regex]::Matches($text, '(?m)^\s*[✓√].*> Windows \(real access lists through PowerShell\)')).Count
+          $winSkipped = ([regex]::Matches($text, '(?m)^\s*↓.*Windows \(real access lists')).Count
+          "W1 Windows tests passed: $winRun (need 5); existing Windows private-folder tests passed: $winOld (need 4); Windows tests skipped: $winSkipped (need 0)"
+          "| Windows-only tests | W1: $winRun/5 passed, existing: $winOld/4 passed, skipped: $winSkipped |" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($code) { throw "vitest failed ($code)" }
+          if ($winRun -ne 5 -or $winOld -ne 4 -or $winSkipped -ne 0) { throw 'the Windows-only tests did not all run and pass' }
+
+      - name: "Stage 3: test data, new private copies, moving older copies (runner account)"
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          node --import tsx tests/probe/w1-c1c2-probe.mts setup $env:BPX_ROOT
+          if ($LASTEXITCODE) { throw 'probe setup failed' }
+
+      - name: "Stage 4: throw-away standard account reads every file and tries hard links"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $acct = "bpxw1$($env:BPX_TAG.Substring(0, 6))"
+          "BPX_ACCT=$acct" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $pw = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(18)) + 'aA1!'
+          "::add-mask::$pw"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name $acct -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'BrainPharmX W1 probe (throw-away)' | Out-Null
+          Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $acct
+          if (@(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like "*\$acct" }).Count) { throw 'probe account is an administrator: abort' }
+          "probe account $acct created (member of Users only)"
+          $x = Join-Path $env:BPX_ROOT 'exchange'
+          icacls $x /grant "${acct}:(OI)(CI)M" | Out-Null
+          $script = Join-Path $x 'second.ps1'
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'Medical-Pharmacy-Management-System-master\tests\probe\w1-second-account.ps1') -Destination $script
+          $out = Join-Path $x 'results.json'
+          $cred = [pscredential]::new($acct, $sec)
+          $probeArgs = @('-NoProfile', '-NonInteractive', '-File', $script, '-Targets', (Join-Path $x 'targets.json'), '-Out', $out)
+          $p = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $probeArgs -Credential $cred -LoadUserProfile -WorkingDirectory $x -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw 'second account timed out (INCONCLUSIVE)' }
+          if (-not (Test-Path -LiteralPath $out)) { throw 'no result from the second account (INCONCLUSIVE)' }
+          Get-Content -LiteralPath $out -Raw
+
+      - name: "Stage 5: verdict"
+        working-directory: Medical-Pharmacy-Management-System-master
+        run: |
+          node --import tsx tests/probe/w1-c1c2-probe.mts verdict $env:BPX_ROOT $env:BPX_ACCT
+          if ($LASTEXITCODE) { throw 'verdict: failed or inconclusive' }
+
+      - name: "Stage 6: cleanup (always)"
+        if: always()
+        run: |
+          $acct = $env:BPX_ACCT
+          if ($acct -and $acct -match '^bpxw1[0-9a-f]{6}$' -and (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue)) {
+            $sid = (Get-LocalUser -Name $acct).SID.Value
+            Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like "*\$acct" } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Remove-LocalUser -Name $acct
+            for ($i = 0; $i -lt 5; $i++) { try { Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid | Remove-CimInstance -ErrorAction Stop; break } catch { Start-Sleep -Seconds 3 } }
+          }
+          $root = $env:BPX_ROOT
+          if ($root -and $root -match '\\bpx-w1-[0-9a-f]{12}$' -and $root -notmatch 'ProgramData' -and (Test-Path -LiteralPath $root)) {
+            takeown /F $root /R /D Y /A | Out-Null
+            icacls $root /reset /T /C /Q | Out-Null
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if ($root -and (Test-Path -LiteralPath $root)) { 'WARNING: probe folder not fully removed' } else { 'probe folder removed' }
+          if ($acct -and (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue)) { 'WARNING: probe account still present' } else { 'probe account removed' }
+          Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'w1-vitest.log') -ErrorAction SilentlyContinue
