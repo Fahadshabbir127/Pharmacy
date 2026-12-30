@@ -34,6 +34,7 @@ describe('layout', () => {
     expect(layout.encryptedDir).toBe(path.join(root, 'backups', 'encrypted'));
     expect(layout.workDir).toBe(path.join(root, 'backups', '.work'));
     expect(layout.lockFile).toBe(path.join(root, 'backups', '.work', 'backup.lock'));
+    expect(layout.safetyDir).toBe(path.join(root, 'backups', 'safety')); // W1
     expect(() => backupLayout('data', '/x/db.sqlite')).toThrow(expect.objectContaining({ code: 'PATH_REJECTED' }));
     expect(() => backupLayout(root, 'db.sqlite')).toThrow(expect.objectContaining({ code: 'PATH_REJECTED' }));
   });
@@ -124,6 +125,16 @@ describe('assertNotProtected', () => {
       path.join(root, 'config.json'), path.join(layout.backupsDir, 'pre-migration-v1-to-v2.sqlite'), path.join(layout.backupsDir, 'x.btbackup'),
       layout.encryptedDir, layout.workDir, path.join(layout.workDir, '..', '..', 'pharmacy.sqlite'), 'relative.btbackup', path.join(os.tmpdir(), 'elsewhere.btbackup'),
     ]) await rejected(assertNotProtected(p, layout));
+  });
+
+  it('W1: the safety folder and every file in it are never deletion targets', async () => {
+    fs.mkdirSync(layout.safetyDir, { recursive: true });
+    fs.writeFileSync(path.join(layout.safetyDir, 'pre-restore-2026-11-16T10-00-00-000Z.sqlite'), 'copy');
+    for (const p of [
+      layout.safetyDir, path.join(layout.safetyDir, 'pre-restore-2026-11-16T10-00-00-000Z.sqlite'),
+      path.join(layout.safetyDir, 'pre-migration-v1-to-v2-2026-11-16T10-00-00-000Z.sqlite.partial'), path.join(layout.safetyDir, 'x.btbackup'),
+    ]) await rejected(assertNotProtected(p, layout));
+    expect(fs.readFileSync(path.join(layout.safetyDir, 'pre-restore-2026-11-16T10-00-00-000Z.sqlite'), 'utf8')).toBe('copy');
   });
 
   it.skipIf(isWin)('refuses a link inside .work that points at the live database (real paths are compared)', async () => {

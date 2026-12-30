@@ -1,5 +1,6 @@
 /**
  * Phase 9A.2: private backup folders (.work/ and encrypted/).
+ * W1 adds helpers for individual private files (safety copies): see the end of this file.
  *
  * Windows: the folder's access list is set to exactly "owner process user, SYSTEM, Administrators: full control",
  * inheritance from the parent blocked, and then READ BACK and checked independently:
@@ -80,30 +81,138 @@ export const APPLY_ACL_SCRIPT = [
 export const READ_FILE_ACL_SCRIPT = READ_ACL_SCRIPT
   .replace('$di = [System.IO.DirectoryInfo]::new($p)', '$di = [System.IO.FileInfo]::new($p)');
 
-export type AclScript = 'read' | 'apply' | 'readFile';
-/** Runs one of the two fixed scripts against a folder; returns its standard output. Injectable for tests. */
-export type AclRunner = (script: AclScript, target: string) => Promise<string>;
+/**
+ * W1 (safety copies): the checks a file must pass before its access list is changed or it is moved, written once and
+ * used by RESET_FILE_ACL_SCRIPT and MOVE_LEGACY_SCRIPT. $f is a FileInfo; $id the process identity. Refused (throws):
+ * a missing file, a reparse point, an owner other than the process user or its token default owner, a protected
+ * access list, any explicit (not inherited) entry, any deny entry. Nothing is changed by these lines.
+ */
+const FILE_PRECHECK = [
+  "if (-not $f.Exists) { throw 'missing' }",
+  "if ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'reparse point' }",
+  '$sid = [System.Security.Principal.SecurityIdentifier]',
+  '$sec = $f.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Access)',
+  '$owner = $sec.GetOwner($sid).Value',
+  "if ($owner -ne $id.User.Value -and $owner -ne $id.Owner.Value) { throw 'owner' }",
+  "if ($sec.AreAccessRulesProtected) { throw 'protected' }",
+  'foreach ($rule in $sec.GetAccessRules($true, $true, $sid)) {',
+  "  if (-not $rule.IsInherited) { throw 'explicit entry' }",
+  "  if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { throw 'deny entry' }",
+  '}',
+];
+
+/**
+ * Re-inherit the access list of the file $g from its CURRENT folder: drop the inherited entries it carries (from the
+ * folder it was created in) and save the list unprotected, so Windows computes the entries from the parent again.
+ * Only used after FILE_PRECHECK, so there are no explicit entries to lose.
+ */
+const REINHERIT = [
+  '$rs = $g.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Access)',
+  '$rs.SetAccessRuleProtection($true, $false)',
+  '$rs.SetAccessRuleProtection($false, $false)',
+  '$g.SetAccessControl($rs)',
+];
+
+/**
+ * Fixed script (W1): make the file $env:BT_ACL_TARGET take its access list from the folder it is in now. Refuses
+ * (throws, nothing changed) anything FILE_PRECHECK refuses; it never removes an explicit entry or takes ownership.
+ */
+export const RESET_FILE_ACL_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  '$p = $env:BT_ACL_TARGET',
+  "if ([string]::IsNullOrEmpty($p)) { throw 'no target' }",
+  '$id = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+  '$f = [System.IO.FileInfo]::new($p)',
+  ...FILE_PRECHECK,
+  '$g = $f',
+  ...REINHERIT,
+  "[Console]::Out.Write('{\"reset\":true}')",
+].join('\n');
+
+/**
+ * Fixed script (W1): move one older safety copy ($env:BT_ACL_TARGET) to $env:BT_ACL_DEST on the same volume.
+ *   - FILE_PRECHECK on the source (nothing changed when it fails)
+ *   - the source is opened with FileShare.Read|Delete: a process that already has it open for writing makes the open
+ *     fail, and no other process can open it for writing while this script runs (data writes only: renames by the
+ *     owner or administrators and new hard links are NOT prevented; the caller detects those)
+ *   - SHA-256 through that handle, then [IO.File]::Move without overwriting (an existing destination is an error)
+ *   - the moved file re-inherits from its new folder; SHA-256 again through the same handle
+ *   - reports both hashes, the identity, the owner and the access list of the destination for an independent check
+ */
+export const MOVE_LEGACY_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  PS_JSON_STRING,
+  '$p = $env:BT_ACL_TARGET',
+  '$d = $env:BT_ACL_DEST',
+  "if ([string]::IsNullOrEmpty($p) -or [string]::IsNullOrEmpty($d)) { throw 'no target' }",
+  '$id = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+  '$f = [System.IO.FileInfo]::new($p)',
+  ...FILE_PRECHECK,
+  "if ([System.IO.File]::Exists($d) -or [System.IO.Directory]::Exists($d)) { throw 'destination exists' }",
+  "function Hex([byte[]]$b) { return [System.BitConverter]::ToString($b).Replace('-', '').ToLowerInvariant() }",
+  '$share = [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Delete',
+  '$fs = [System.IO.FileStream]::new($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)',
+  'try {',
+  '  $h = [System.Security.Cryptography.SHA256]::Create()',
+  '  $before = Hex ($h.ComputeHash($fs))',
+  '  [System.IO.File]::Move($p, $d)',
+  '  $g = [System.IO.FileInfo]::new($d)',
+  "  if ($g.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'reparse point' }",
+  ...REINHERIT.map((l) => `  ${l}`),
+  '  $fs.Position = 0',
+  '  $after = Hex ($h.ComputeHash($fs))',
+  '} finally { $fs.Dispose() }',
+  '$ds = $g.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Access)',
+  '$downer = $ds.GetOwner($sid).Value',
+  '$dsddl = $ds.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)',
+  "$out = '{\"shaBefore\":' + (J $before) + ',\"shaAfter\":' + (J $after) + ',\"user\":' + (J $id.User.Value) + ',\"tokenOwner\":' + (J $id.Owner.Value) + ',\"owner\":' + (J $downer) + ',\"sddl\":' + (J $dsddl) + '}'",
+  '[Console]::Out.Write($out)',
+].join('\n');
+
+export type AclScript = 'read' | 'apply' | 'readFile' | 'resetFile' | 'moveLegacy';
+/** Extra input for a script: the destination (moveLegacy only) and a longer timeout (large files). */
+export interface AclRunOptions { dest?: string; timeoutMs?: number }
+/** Runs one of the fixed scripts against a folder or file; returns its standard output. Injectable for tests. */
+export type AclRunner = (script: AclScript, target: string, extra?: AclRunOptions) => Promise<string>;
+
+const SCRIPTS: Record<AclScript, string> = {
+  read: READ_ACL_SCRIPT, apply: APPLY_ACL_SCRIPT, readFile: READ_FILE_ACL_SCRIPT, resetFile: RESET_FILE_ACL_SCRIPT, moveLegacy: MOVE_LEGACY_SCRIPT,
+};
+
+/** Time allowed for moving (and hashing twice) a file of `size` bytes: 15 s + 1 s per started 64 MiB, at most 10 min. */
+export const MOVE_TIMEOUT_MAX_MS = 10 * 60_000;
+export function moveTimeoutMs(size: number | bigint): number {
+  const n = typeof size === 'bigint' ? size : BigInt(Math.max(0, Math.floor(Number(size) || 0)));
+  const chunks = (n + BigInt(64 * 1024 * 1024 - 1)) / BigInt(64 * 1024 * 1024);
+  const ms = BigInt(ACL_TIMEOUT_MS) + chunks * 1000n;
+  return ms > BigInt(MOVE_TIMEOUT_MAX_MS) ? MOVE_TIMEOUT_MAX_MS : Number(ms);
+}
 
 const windowsRoot = () => process.env.SystemRoot || process.env.windir || 'C:\\Windows';
 export function powershellPath(): string {
   return path.win32.join(windowsRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-/** The child's environment: inherited, minus any PSModulePath / BT_ACL_TARGET (in any letter case), plus our own. */
-export function aclChildEnv(target: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+/**
+ * The child's environment: inherited, minus any PSModulePath / BT_ACL_TARGET / BT_ACL_DEST (in any letter case), plus
+ * our own. BT_ACL_DEST is set only when a destination is given.
+ */
+export function aclChildEnv(target: string, base: NodeJS.ProcessEnv = process.env, dest?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(base)) if (!['psmodulepath', 'bt_acl_target'].includes(k.toLowerCase())) env[k] = v;
+  for (const [k, v] of Object.entries(base)) if (!['psmodulepath', 'bt_acl_target', 'bt_acl_dest'].includes(k.toLowerCase())) env[k] = v;
   env.PSModulePath = path.win32.join(windowsRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
   env.BT_ACL_TARGET = target;
+  if (dest !== undefined) env.BT_ACL_DEST = dest;
   return env;
 }
 
-export const defaultAclRunner: AclRunner = (script, target) => new Promise((resolve, reject) => {
-  const text = script === 'read' ? READ_ACL_SCRIPT : script === 'readFile' ? READ_FILE_ACL_SCRIPT : APPLY_ACL_SCRIPT;
+export const defaultAclRunner: AclRunner = (script, target, extra = {}) => new Promise((resolve, reject) => {
+  const text = SCRIPTS[script];
+  if (typeof text !== 'string') { reject(new BackupError('PERMISSIONS_UNVERIFIED', 'acl')); return; }
   const encoded = Buffer.from(text, 'utf16le').toString('base64');
   execFile(powershellPath(), ['-NoProfile', '-NonInteractive', '-NoLogo', '-EncodedCommand', encoded], {
-    env: aclChildEnv(target),
-    timeout: ACL_TIMEOUT_MS,
+    env: aclChildEnv(target, process.env, script === 'moveLegacy' ? extra.dest : undefined),
+    timeout: script === 'moveLegacy' && extra.timeoutMs ? Math.min(extra.timeoutMs, MOVE_TIMEOUT_MAX_MS) : ACL_TIMEOUT_MS,
     killSignal: 'SIGKILL',
     windowsHide: true,
     shell: false,
@@ -268,4 +377,142 @@ export async function verifyPrivateFile(file: string, opts: PrivateDirOptions = 
   }
   const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : -1);
   if (st.uid !== uid || (st.mode & 0o077) !== 0) throw new BackupError('PERMISSIONS_UNVERIFIED', 'mode-file');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// W1: individual private files (safety copies). No production caller until the safety folder is wired in.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** bigint identity of a file, as decimal strings (the Windows file index does not fit a JS number safely) */
+export interface FileIdentity { dev: string; ino: string }
+
+/**
+ * Independent check of a file's access list SHAPE before it is moved or reset: not protected and only inherited allow
+ * entries (no explicit and no deny entry). This is what a file created in an inheriting folder looks like; anything
+ * else was changed by hand or by other software and is never touched.
+ */
+export function isInheritedOnlyFileSddl(sddl: string): boolean {
+  const m = /^D:([A-Z]*)((?:\([^()]*\))+)$/.exec(sddl);
+  if (!m) return false;
+  const dacl: string[] = m[1].match(/AI|AR/g) ?? []; // P (protected) is not allowed
+  if (dacl.join('') !== m[1] || new Set(dacl).size !== dacl.length) return false;
+  const aces = m[2].slice(1, -1).split(')(');
+  if (!aces.length) return false;
+  for (const ace of aces) {
+    const parts = ace.split(';');
+    if (parts.length !== 6) return false;
+    const [type, aceFlags, rights, objGuid, inhGuid, rawSid] = parts;
+    if (type !== 'A' || aceFlags !== 'ID' || objGuid !== '' || inhGuid !== '' || !rights || !rawSid) return false;
+  }
+  return true;
+}
+
+/** lstat (bigint) of a regular file with exactly one name at its expected real path; PATH_REJECTED otherwise */
+async function plainSingleFile(file: string, platform: NodeJS.Platform): Promise<import('node:fs').BigIntStats> {
+  let st;
+  try { st = await fs.lstat(file, { bigint: true }); } catch { throw new BackupError('PATH_REJECTED', 'private-file'); }
+  if (st.isSymbolicLink() || !st.isFile() || st.nlink !== 1n) throw new BackupError('PATH_REJECTED', 'private-file');
+  let real: string;
+  try { real = await realpathNative(file); } catch { throw new BackupError('PATH_REJECTED', 'private-file'); }
+  if (!samePath(real, file, platform)) throw new BackupError('PATH_REJECTED', 'private-file');
+  return st;
+}
+
+const ownerOk = (r: { owner: string; user: string; tokenOwner: string }) => r.owner === r.user || r.owner === r.tokenOwner;
+
+/**
+ * Read-only eligibility check of a file (never changes it): a plain file with one name at its real path, owned by this
+ * account, and (Windows) not a reparse point with an inherited-only access list. Any doubt -> false.
+ */
+export async function readFileOwnerOk(file: string, opts: PrivateDirOptions = {}): Promise<boolean> {
+  const platform = opts.platform ?? process.platform;
+  let st;
+  try { st = await plainSingleFile(file, platform); } catch { return false; }
+  if (platform === 'win32') {
+    const runner = opts.aclRunner ?? defaultAclRunner;
+    let r: AclReport;
+    try { r = parseReport(await runner('readFile', file)); } catch { return false; }
+    return !r.reparse && ownerOk(r) && isInheritedOnlyFileSddl(r.sddl);
+  }
+  const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : -1);
+  return st.uid === BigInt(uid);
+}
+
+/**
+ * Make an existing file take its access list from the private folder it is in, then verify it independently.
+ * Windows: RESET_FILE_ACL_SCRIPT (refuses reparse points, other owners, protected lists, explicit or deny entries).
+ * POSIX: owner must be this user; mode 0600, fsynced. Throws PATH_REJECTED or PERMISSIONS_UNVERIFIED.
+ */
+export async function resetPrivateFile(file: string, opts: PrivateDirOptions = {}): Promise<void> {
+  const platform = opts.platform ?? process.platform;
+  const st = await plainSingleFile(file, platform);
+  if (platform === 'win32') {
+    const runner = opts.aclRunner ?? defaultAclRunner;
+    try {
+      const out = await runner('resetFile', file);
+      if (out.trim() !== '{"reset":true}') throw new Error('unexpected');
+    } catch { throw new BackupError('PERMISSIONS_UNVERIFIED', 'acl-file'); }
+  } else {
+    const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : -1);
+    if (st.uid !== BigInt(uid)) throw new BackupError('PERMISSIONS_UNVERIFIED', 'mode-file');
+    let h;
+    try {
+      await fs.chmod(file, 0o600);
+      h = await fs.open(file, 'r');
+      await h.sync();
+    } catch { throw new BackupError('PERMISSIONS_UNVERIFIED', 'mode-file'); } finally { await h?.close(); }
+  }
+  await verifyPrivateFile(file, opts);
+}
+
+/**
+ * Create a NEW empty file `name` directly in `dir` (exclusive, 0600) and verify it is private BEFORE anything is
+ * written to it. Returns its path and bigint identity, which writers check again before writing. A file that fails
+ * the check is left in place (never deleted here) and the error is thrown.
+ */
+export async function createVerifiedPrivateFile(dir: string, name: string, opts: PrivateDirOptions = {}): Promise<{ path: string } & FileIdentity> {
+  if (typeof name !== 'string' || !name || name === '.' || name === '..' || /[\\/:\0]/.test(name)) throw new BackupError('PATH_REJECTED', 'name');
+  const file = path.join(dir, name);
+  if (path.dirname(file) !== path.resolve(dir)) throw new BackupError('PATH_REJECTED', 'name');
+  let id: FileIdentity;
+  let h;
+  try {
+    h = await fs.open(file, 'wx', 0o600);
+  } catch (e: any) {
+    throw new BackupError(e?.code === 'EEXIST' ? 'PATH_REJECTED' : 'WRITE_FAILED', e?.code === 'EEXIST' ? 'exists' : 'private-file');
+  }
+  try {
+    const st = await h.stat({ bigint: true });
+    id = { dev: String(st.dev), ino: String(st.ino) };
+  } finally { await h.close(); }
+  await verifyPrivateFile(file, opts);
+  const st = await fs.lstat(file, { bigint: true });
+  if (String(st.dev) !== id.dev || String(st.ino) !== id.ino || st.size !== 0n) throw new BackupError('PATH_REJECTED', 'private-file');
+  return { path: file, ...id };
+}
+
+const SHA_HEX = /^[0-9a-f]{64}$/;
+const MOVE_KEYS = ['owner', 'sddl', 'shaAfter', 'shaBefore', 'tokenOwner', 'user'].join();
+
+/**
+ * Windows only: move one older safety copy with MOVE_LEGACY_SCRIPT and check its report independently (both hashes
+ * equal, owner is this account, the destination carries exactly the inherited private entries). Throws
+ * PERMISSIONS_UNVERIFIED on any doubt -- the file may then already be at `dst` (the caller's journal decides what
+ * happens next; nothing is deleted here). Returns the SHA-256 seen through the write-blocking handle.
+ */
+export async function moveLegacyFileWindows(src: string, dst: string, opts: PrivateDirOptions = {}): Promise<{ sha256: string }> {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== 'win32') throw new BackupError('PERMISSIONS_UNVERIFIED', 'move-platform');
+  if (!path.win32.isAbsolute(src) || !path.win32.isAbsolute(dst)) throw new BackupError('PATH_REJECTED', 'path');
+  const st = await plainSingleFile(src, platform);
+  const runner = opts.aclRunner ?? defaultAclRunner;
+  let o: any;
+  try { o = JSON.parse((await runner('moveLegacy', src, { dest: dst, timeoutMs: moveTimeoutMs(st.size) })).trim()); } catch { throw new BackupError('PERMISSIONS_UNVERIFIED', 'move'); }
+  const ok = o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join() === MOVE_KEYS
+    && ['user', 'tokenOwner', 'owner'].every((k) => typeof o[k] === 'string' && SID.test(o[k]))
+    && typeof o.sddl === 'string' && o.sddl.length < 4096
+    && typeof o.shaBefore === 'string' && SHA_HEX.test(o.shaBefore) && o.shaAfter === o.shaBefore
+    && ownerOk(o) && isExpectedInheritedFileSddl(o.sddl, o.user);
+  if (!ok) throw new BackupError('PERMISSIONS_UNVERIFIED', 'move');
+  return { sha256: o.shaBefore };
 }

@@ -9,8 +9,9 @@ import path from 'node:path';
 import {
   writeMarker, readValidMarkers, parseMarker, listRestoreFiles, deleteMarkers, resolveTmpNames, publishNoReplaceSync,
   writeExclusiveSync, plainFile, checksumOf, markerNameFor, incomingNameFor, MARKER_NAME, PENDING_NAME, DISPLACED_NAME,
-  REAL_IO, isRestoreFailure, type MarkerState,
+  REAL_IO, isRestoreFailure, copyIntoPreparedSync, type MarkerState,
 } from '../../server/backup/restoreMarker';
+import crypto from 'node:crypto';
 import { BackupLock, sweepWorkDir } from '../../server/backup/lock';
 import { backupLayout } from '../../server/backup/paths';
 import { ensurePrivateDir } from '../../server/backup/privateDir';
@@ -135,5 +136,57 @@ describe('write, read back, validate', () => {
     const lock = await BackupLock.acquire(layout);
     try { await sweepWorkDir(lock); } finally { lock.release(); }
     expect(fs.readdirSync(layout.workDir).filter((n) => n.startsWith('restore-')).sort()).toEqual([`restore-${ID}-0001.marker.json`, `restore-${ID}.audit-pending.json`]);
+  });
+});
+
+describe('W1: copyIntoPreparedSync (write only into the file that was created and verified beforehand)', () => {
+  const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+  const prepare = (name: string) => {
+    const file = path.join(dir, name);
+    fs.closeSync(fs.openSync(file, 'wx', 0o600));
+    const st = fs.statSync(file, { bigint: true });
+    return { file, id: { dev: String(st.dev), ino: String(st.ino) } };
+  };
+  const source = (bytes: number) => {
+    const src = path.join(dir, 'source.sqlite');
+    const data = crypto.randomBytes(bytes);
+    fs.writeFileSync(src, data);
+    return { src, data };
+  };
+
+  it('copies into the prepared empty file (several chunks) and returns the size and SHA-256 of the bytes written', () => {
+    const { src, data } = source(2 * 1024 * 1024 + 123);
+    const { file, id } = prepare('copy.tmp');
+    let chunks = 0;
+    const r = copyIntoPreparedSync(src, file, id, REAL_IO, () => { chunks++; });
+    expect(r).toEqual({ size: data.length, sha256: sha(data) });
+    expect(fs.readFileSync(file).equals(data)).toBe(true);
+    expect(chunks).toBe(3);
+  });
+
+  it('refuses a prepared file that is no longer empty; nothing is written', () => {
+    const { src } = source(4096);
+    const { file, id } = prepare('copy.tmp');
+    fs.writeFileSync(file, 'someone wrote here');
+    expect(() => copyIntoPreparedSync(src, file, id)).toThrow(expect.objectContaining({ code: 'RESTORE_ORPHAN_AMBIGUOUS' }));
+    expect(fs.readFileSync(file, 'utf8')).toBe('someone wrote here');
+  });
+
+  it('refuses a different file at the expected name (another identity); nothing is written', () => {
+    const { src } = source(4096);
+    const { file, id } = prepare('copy.tmp');
+    expect(() => copyIntoPreparedSync(src, file, { ...id, ino: String(BigInt(id.ino) + 1n) })).toThrow(expect.objectContaining({ code: 'RESTORE_ORPHAN_AMBIGUOUS' }));
+    expect(() => copyIntoPreparedSync(src, file, { ...id, dev: String(BigInt(id.dev) + 1n) })).toThrow(expect.objectContaining({ code: 'RESTORE_ORPHAN_AMBIGUOUS' }));
+    expect(fs.statSync(file).size).toBe(0);
+  });
+
+  it('refuses a prepared file with a second name (hard link) and a missing prepared file', () => {
+    const { src } = source(4096);
+    const { file, id } = prepare('copy.tmp');
+    fs.linkSync(file, path.join(dir, 'second-name'));
+    expect(() => copyIntoPreparedSync(src, file, id)).toThrow(expect.objectContaining({ code: 'RESTORE_ORPHAN_AMBIGUOUS' }));
+    expect(fs.statSync(file).size).toBe(0);
+    expect(() => copyIntoPreparedSync(src, path.join(dir, 'missing.tmp'), id)).toThrow(expect.objectContaining({ code: 'RESTORE_ORPHAN_AMBIGUOUS' }));
+    expect(fs.existsSync(path.join(dir, 'missing.tmp'))).toBe(false); // never created by the copy
   });
 });

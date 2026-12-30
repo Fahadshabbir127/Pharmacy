@@ -1,9 +1,11 @@
 /**
  * Phase 9A.2: backup folder layout, file names, path checks and size limits.
  *
- *   <dataDir>/backups/              existing folder (pre-migration / pre-restore *.sqlite copies stay untouched)
+ *   <dataDir>/backups/              existing folder (older pre-migration / pre-restore *.sqlite copies)
  *   <dataDir>/backups/encrypted/    finished .btbackup files (private folder)
  *   <dataDir>/backups/.work/        in-progress files and the lock database (private folder)
+ *   <dataDir>/backups/safety/       W1: unencrypted safety copies (private folder; see safetyStore.ts). Never a folder
+ *                                   the app may delete from (assertNotProtected allows only encrypted/ and .work/).
  *
  * All names are generated here and checked against strict patterns; no caller-supplied path is ever joined in.
  * Paths are compared after resolving real paths, case-insensitively on Windows.
@@ -22,7 +24,16 @@ export interface BackupLayout {
   encryptedDir: string;
   workDir: string;
   lockFile: string;
+  /** W1: private folder for unencrypted safety copies (backups/safety) */
+  safetyDir: string;
 }
+
+/** W1: name of the private safety-copy folder inside backups/ */
+export const SAFETY_DIR_NAME = 'safety';
+/** W1: a migration safety copy as migrate.ts names it: pre-migration-v<from>-to-v<to>-<time>[-NN].sqlite */
+export const PRE_MIGRATION_NAME = /^pre-migration-v\d{1,6}-to-v\d{1,6}-[0-9TZ-]{1,40}\.sqlite$/;
+/** W1: its temporary name while it is written (kept after a crash, never deleted automatically) */
+export const PRE_MIGRATION_PARTIAL_NAME = /^pre-migration-v\d{1,6}-to-v\d{1,6}-[0-9TZ-]{1,40}\.sqlite\.partial$/;
 
 export const LOCK_FILE_NAME = 'backup.lock';
 export const LOCK_JOURNAL_NAME = `${LOCK_FILE_NAME}-journal`;
@@ -75,7 +86,10 @@ export function backupLayout(dataDir: string, dbFile: string): BackupLayout {
   const data = path.resolve(dataDir);
   const backupsDir = path.join(data, 'backups');
   const workDir = path.join(backupsDir, '.work');
-  return { dataDir: data, dbFile: path.resolve(dbFile), backupsDir, encryptedDir: path.join(backupsDir, 'encrypted'), workDir, lockFile: path.join(workDir, LOCK_FILE_NAME) };
+  return {
+    dataDir: data, dbFile: path.resolve(dbFile), backupsDir, encryptedDir: path.join(backupsDir, 'encrypted'), workDir, lockFile: path.join(workDir, LOCK_FILE_NAME),
+    safetyDir: path.join(backupsDir, SAFETY_DIR_NAME),
+  };
 }
 
 /** Throws PATH_REJECTED unless `name` is a single safe file name matching `pattern`. */

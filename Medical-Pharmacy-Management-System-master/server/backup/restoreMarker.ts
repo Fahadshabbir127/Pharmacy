@@ -150,6 +150,45 @@ export function copyExclusiveSync(src: string, dst: string, io: RestoreIo = REAL
   }
 }
 
+/**
+ * W1: copy src into an EXISTING file that was created empty and verified private beforehand (createVerifiedPrivateFile).
+ * Before anything is written, the open file must still be that file: same bigint dev/ino, one name, a regular file,
+ * size 0. Otherwise RESTORE_ORPHAN_AMBIGUOUS and nothing is written. Chunks, SHA-256, fsync, close.
+ */
+export function copyIntoPreparedSync(
+  src: string, prepared: string, expect: { dev: string; ino: string }, io: RestoreIo = REAL_IO, onChunk?: () => void,
+): { size: number; sha256: string } {
+  const h = crypto.createHash('sha256');
+  const inFd = fs.openSync(src, 'r');
+  try {
+    let outFd: number;
+    try { outFd = io.openSync(prepared, 'r+'); } catch { throw new RestoreFailure('RESTORE_ORPHAN_AMBIGUOUS', null, 'prepared file missing'); }
+    try {
+      const st = fs.fstatSync(outFd, { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n || st.size !== 0n || String(st.dev) !== expect.dev || String(st.ino) !== expect.ino) {
+        throw new RestoreFailure('RESTORE_ORPHAN_AMBIGUOUS', null, 'prepared file changed');
+      }
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      let pos = 0;
+      for (;;) {
+        const n = io.readSync(inFd, buf, 0, buf.length, pos);
+        if (n === 0) break;
+        let off = 0;
+        while (off < n) off += io.writeSync(outFd, buf, off, n - off);
+        h.update(buf.subarray(0, n));
+        pos += n;
+        onChunk?.();
+      }
+      io.fsyncSync(outFd);
+      return { size: pos, sha256: h.digest('hex') };
+    } finally {
+      io.closeSync(outFd);
+    }
+  } finally {
+    fs.closeSync(inFd);
+  }
+}
+
 /** publish tmp as final WITHOUT replacing anything (link + unlink), then sync the folder */
 export function publishNoReplaceSync(tmp: string, final: string, io: RestoreIo = REAL_IO): void {
   try { io.linkSync(tmp, final); } catch (e: any) {
