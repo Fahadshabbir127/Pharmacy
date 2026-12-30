@@ -406,22 +406,41 @@ describe.skipIf(!isWin)('W1 private files: Windows (real access lists through Po
   const sha = (f: string) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
   const readSddl = async (f: string) => JSON.parse(await defaultAclRunner('readFile', f)).sddl as string;
   const icacls = (...args: string[]) => execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' });
+  /** the inherited Users read entry every file in the "open" folder carries (an older copy in ProgramData has it too) */
+  const USERS_READ_INHERITED = /\(A;ID;(0x1200a9|FR|FRFX);;;BU\)/;
   const setup = async () => {
     await ensurePrivateDir(dir);
-    const open = path.join(base(), 'open'); // an ordinary folder: inherits from the temporary folder
+    // An ordinary folder like the one older copies are in. The test account's own temporary folder already grants
+    // exactly SYSTEM, Administrators and the account (the same three entries as a private folder), so a file there is
+    // indistinguishable from a private one; the inheritable Users read entry (as in ProgramData) makes it distinguishable.
+    const open = path.join(base(), 'open');
     fs.mkdirSync(open);
+    icacls(open, '/grant', '*S-1-5-32-545:(OI)(CI)(RX)');
     return open;
+  };
+  /** precondition, asserted rather than assumed: the file is NOT private and carries the inherited Users entry */
+  const assertOpenFile = async (f: string) => {
+    expect(await readSddl(f)).toMatch(USERS_READ_INHERITED);
+    await expect(verifyPrivateFile(f)).rejects.toMatchObject({ code: 'PERMISSIONS_UNVERIFIED' });
   };
 
   it('P2: a file moved into the private folder keeps its old list (fails verification); the reset re-inherits and passes', async () => {
     const open = await setup();
     const f = path.join(open, 'old.sqlite');
     fs.writeFileSync(f, 'old copy');
+    await assertOpenFile(f);
+    const before = await readSddl(f);
     const moved = path.join(dir, 'old.sqlite');
     fs.renameSync(f, moved); // same volume: the access list moves with the file
+    const afterMove = await readSddl(moved);
+    console.log(`P2 evidence: in open folder ${before} | after move ${afterMove}`);
+    expect(afterMove).toBe(before); // the move kept the old list unchanged (nothing re-inherited)
     await expect(verifyPrivateFile(moved)).rejects.toMatchObject({ code: 'PERMISSIONS_UNVERIFIED' });
     expect(await readFileOwnerOk(moved)).toBe(true);
     await resetPrivateFile(moved);
+    const afterReset = await readSddl(moved);
+    console.log(`P2 evidence: after reset ${afterReset}`);
+    expect(afterReset).not.toMatch(/;;;BU\)/); // the Users entry is gone: entries now come from the private folder
     await verifyPrivateFile(moved);
     expect(fs.readFileSync(moved, 'utf8')).toBe('old copy');
   }, 120_000);
@@ -451,6 +470,7 @@ describe.skipIf(!isWin)('W1 private files: Windows (real access lists through Po
     const open = await setup();
     const src = path.join(open, 'pre-restore-a.sqlite');
     fs.writeFileSync(src, crypto.randomBytes(3 * 1024 * 1024));
+    await assertOpenFile(src); // the move must change the list, not find it already private
     const want = sha(src);
     const dst = path.join(dir, 'pre-restore-a.sqlite');
     expect(await moveLegacyFileWindows(src, dst)).toEqual({ sha256: want });
